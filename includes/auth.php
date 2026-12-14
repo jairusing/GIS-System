@@ -164,6 +164,29 @@ function auth_role_label(?string $role = null): string
     };
 }
 
+/**
+ * Check a permission against an already-authenticated staff record.
+ *
+ * Kept separate from auth_can() so service-layer operations can use the same
+ * authorization rules without starting or depending on an HTTP session.
+ *
+ * @param array<string, mixed> $user
+ */
+function auth_user_can(array $user, string $permission): bool
+{
+    if (empty($user['is_active'])) {
+        return false;
+    }
+
+    $role = (string) ($user['role'] ?? '');
+
+    return match ($permission) {
+        'manage_activities', 'manage_registrations', 'manage_attendance', 'manage_documentation' => in_array($role, ['administrator', 'coordinator'], true),
+        'manage_staff', 'view_audit_log', 'manage_settings' => $role === 'administrator',
+        default => false,
+    };
+}
+
 function auth_can(string $permission): bool
 {
     $user = auth_user();
@@ -171,13 +194,7 @@ function auth_can(string $permission): bool
         return false;
     }
 
-    $role = $user['role'];
-
-    return match ($permission) {
-        'manage_activities', 'manage_registrations', 'manage_attendance', 'manage_documentation' => in_array($role, ['administrator', 'coordinator'], true),
-        'manage_staff', 'view_audit_log', 'manage_settings' => $role === 'administrator',
-        default => false,
-    };
+    return auth_user_can($user, $permission);
 }
 
 function auth_view_user(?array $user = null): ?array

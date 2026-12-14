@@ -4,7 +4,7 @@
 |---|---|---|
 | Environment | XAMPP | Local development server (Apache, PHP) |
 | Language | PHP 8.x | Plain PHP, modular structure |
-| Database | PostgreSQL 18.6 | Stage 1 foundation implemented; pages not wired yet |
+| Database | PostgreSQL 18.6 | Stage 1 foundation; Stage 4 activity pages connected |
 | Data Access | PDO | `includes/db.php`; `tulonggis_app` least-privilege role |
 | Markup | HTML | Server-rendered via PHP partials |
 | Styling | CSS | Custom stylesheet with design tokens |
@@ -33,5 +33,6 @@
 
 ## Notes
 - PostgreSQL 18.6 is connected through `includes/db.php`; Stage 1 schema and verification
-  are complete, but activity pages still use demonstration data.
+  are complete. Activity pages use live records through the Stage 3 service, while dashboard
+  sections still use demonstration sample data.
 - Composer is available for PHP dependencies but no packages are required yet.

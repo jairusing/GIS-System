@@ -4,6 +4,142 @@ Record of testing activities. Newest at the top.
 
 ---
 
+## 2026-12-14 - Stage 4 accessibility cleanup
+
+- Updated `clearAllErrors()` in `public/assets/js/activities.js` so controls cleared from
+  `.is-invalid` also have `aria-invalid` removed, matching `clearError()` behavior.
+- No unrelated validation or UI behavior changed.
+- `node --check public/assets/js/activities.js` passed (`activities.js syntax OK`).
+
+---
+
+
+## 2026-12-14 - Stage 4 review fixes
+
+Antigravity review findings addressed:
+- Duplicate session start times are rejected in `ActivityService::normalizeSessions()` and in
+  the client form; the error is associated with the `sessions` field.
+- Edit forms preserve the current category/office even when inactive, while new activities
+  still offer active lookups only.
+- Session validation errors highlight all session rows, use `aria-describedby`, and clear when
+  a session row is edited, added, or removed.
+- Listing Create and details Edit/Status controls use `auth_user_can($authUser,
+  'manage_activities')`; server-side authorization checks are unchanged.
+- The edit form preview shows the actual status label (for example, `Published preview`)
+  instead of always showing `Draft preview`.
+
+Tests executed:
+- PHP lint passed for all six changed PHP files:
+  `includes/activity-service.php`, `includes/activity-form.php`,
+  `public/activity-edit.php`, `public/activity-create.php`,
+  `public/activities.php`, and `public/activity-details.php`.
+- `node --check public/assets/js/activities.js` passed.
+- Server duplicate-session check used reflection against the real
+  `ActivityService::normalizeSessions()` with no database writes:
+  - Duplicate starts using different input formats were rejected with
+    `Session 1 and Session 2 cannot have the same start time.` and one session was retained.
+  - Distinct starts produced two valid sessions and zero errors.
+- Client duplicate-session check loaded the real `activities.js` in headless Chrome with a
+  synthetic form:
+  - Duplicate starts displayed the expected error and six session inputs were highlighted.
+  - Editing a session date cleared the error and removed all highlight classes.
+  - Adding a session produced three rows; removing one returned to two rows.
+- Server form render check confirmed the session error ID, `aria-describedby`, `is-invalid`
+  classes, error text, and `Published preview` label for a published record. The check did
+  not touch the database.
+- Permission helper check: active administrator and coordinator returned true for
+  `manage_activities`; inactive administrator and unknown role returned false.
+- HTTP checks: guest `activities.php` returned 200 with `Live records` and no PHP errors;
+  guest `activity-create.php` returned 302 to staff sign-in; unknown
+  `activity-details.php?id=999999` returned 404.
+- Browser checks through headless Chrome/CDP at 1440x1000 and 390x844 loaded the guest
+  listing with 0 horizontal overflow (`scrollWidth` equal to `innerWidth`), no PHP errors, and
+  the expected live-records content. Desktop and mobile screenshots were inspected.
+
+Browser tests skipped:
+- Staff listing/details, create/edit submission, status dialogs, CSRF failure, flash
+  messages, and a successful save were not browser-tested. There are no test activities in the
+  database, the staff sign-in credentials were not available in this session, and creating or
+  altering application data was prohibited.
+- Inactive category/office edit preservation was not exercised because the database contains
+  0 activities and 0 inactive categories/offices. The option-preservation path was added, and
+  its behavior was not created via temporary database fixtures because data changes were not
+  approved.
+
+Database safety:
+- `scripts/verify_stage4.php` was inspected and not executed. It updates a staff flag and
+  inserts activity fixtures inside a transaction before rolling back, so it is not a read-only
+  script and did not meet the no-data-change instruction for this review.
+- Final database state is unchanged: 0 activities, 0 sessions, 0 status-history rows,
+  15 existing audit rows, 0 inactive categories, and 0 inactive offices.
+
+Remaining limitations:
+- Authenticated staff browser smoke testing and the inactive-lookup edit test remain pending.
+- Poster uploads remain out of scope.
+
+---
+
+
+## 2026-12-14 - Stage 4 activity UI integration verification
+
+- Environment: XAMPP Apache at `http://localhost/TulongGIS/public/`; PHP 8.2.12;
+  PostgreSQL 18.6; application PDO connection as `tulonggis_app`.
+- PHP lint passed for all 33 application PHP files. `node --check` passed for
+  `public/assets/js/activities.js`.
+- Guest HTTP checks: `activities.php` returned 200 with the live-records label and an empty
+  state; unknown `activity-details.php` returned 404; `activity-create.php` redirected to
+  sign in with 302.
+- Added `scripts/verify_stage4.php`, which runs inside one transaction and rolls back:
+  - Staff details page renders a fixture's title, reference, session, edit link, and approved
+    status actions without PHP errors.
+  - Shared form renders CSRF, category options, repeatable session inputs, and existing values.
+  - Create starts as draft with a generated `ACT-YYYY-NNNN` reference.
+  - Guest list hides drafts and completed records, and shows published records.
+  - Publish records status and note; update saves changes; complete closes the record.
+  - Terminal status change and terminal edit are blocked.
+  - Unauthorized actors are rejected; validation errors are returned.
+- Separate CLI render checks passed for the authenticated create page, edit page, and
+  create-form validation-error rendering, including preserved input values.
+- Result: **22/22 Stage 4 checks passed.**
+- Database state after the run: 0 activities, 0 sessions, 0 status-history rows, 15 existing
+  audit rows, and no temporary fixtures. No Stage 4 data was committed.
+
+---
+
+
+## 2026-12-14 - Stage 3 repository and service verification
+
+- Environment: PHP 8.2.12; PostgreSQL 18.6; application PDO connection as `tulonggis_app`.
+  Inactive-lookup fixtures were created and removed through a separate admin PDO connection
+  configured with `TULONGGIS_DB_ADMIN_USER` / `TULONGGIS_DB_ADMIN_PASSWORD`.
+- PHP lint passed for `includes/activity-repository.php`, `includes/activity-service.php`,
+  `includes/auth.php`, and `scripts/verify_stage3.php`.
+- `scripts/verify_stage3.php` passed 71 checks. It runs activity tests inside an outer
+  transaction, uses service savepoints, forces deferred constraint checks with
+  `SET CONSTRAINTS ALL IMMEDIATE`, and rolls back all test data.
+- Coverage:
+  - Active category/office lookups and boolean normalization.
+  - Guest and inactive actor rejection through `manage_activities`.
+  - Draft and direct-published creation; unique `ACT-YYYY-NNNN` references in the current
+    Asia/Manila year.
+  - Single-day and multi-day sessions; chronological storage.
+  - Exactly one initial status-history row and one `activity.created` audit row.
+  - Scalar editing, participation/capacity edits, session replacement, and audit
+    `changed_fields` / `sessions_changed`.
+  - Invalid capacity combinations, missing/duplicate/invalid sessions, and missing fields.
+  - Inactive category/office rejection on creation and editing.
+  - Invalid and valid status transitions; history and audit rows per transition; optional note.
+  - Cancelled/completed activities are read-only; invalid transitions write no rows.
+  - Duplicate-session database failure rolls back the activity and audit rows.
+  - Database privileges: activity insert/update allowed; activity delete, history update,
+    audit update/delete, reference-counter read, staff-role update, and direct reference
+    helper execution denied.
+- Database state after the run: 0 activities, 0 sessions, 0 status-history rows, 15 audit
+  rows, and 0 temporary category/office fixtures. No Stage 3 data was committed.
+- Result: **Stage 3 repository and service layer pass the planned checks.**
+
+---
+
 ## 2026-12-13 - Stage 2 authentication and authorization verification
 
 - Environment: XAMPP Apache at `http://localhost/TulongGIS/public/`; PHP 8.2.12;

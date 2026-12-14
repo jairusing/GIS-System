@@ -3,16 +3,13 @@ declare(strict_types=1);
 
 /**
  * TulongGIS — Activity listing.
- *
- * All records are fictional demonstration data. Guests may view published
- * activities only; staff can review the full demonstration ledger.
+ * Reads activities from the Stage 3 service. Guests see published activities only.
  */
 
 require __DIR__ . '/../includes/auth.php';
 require __DIR__ . '/../includes/helpers.php';
+require __DIR__ . '/../includes/activity-service.php';
 
-$data = require __DIR__ . '/../includes/data/sample-data.php';
-$allActivities = require __DIR__ . '/../includes/data/activities-data.php';
 $authUser = auth_user();
 
 if ($authUser !== null && $authUser['must_change_password']) {
@@ -20,13 +17,12 @@ if ($authUser !== null && $authUser['must_change_password']) {
 }
 
 $isStaff = $authUser !== null;
-
-$activities = $isStaff
-    ? $allActivities
-    : array_values(array_filter(
-        $allActivities,
-        static fn (array $activity): bool => (string) ($activity['status'] ?? '') === 'published'
-    ));
+$canManage = $authUser !== null && auth_user_can($authUser, 'manage_activities');
+$service = new ActivityService(db());
+$activities = array_map(
+    static fn (array $activity): array => activity_view($activity),
+    $service->listActivities(!$isStaff)
+);
 
 $pageTitle = 'Activities';
 $pageDescription = $isStaff
@@ -35,13 +31,14 @@ $pageDescription = $isStaff
 $activeNav = 'activities';
 $topbarTitle = 'Activities';
 $topbarSubtitle = $isStaff
-    ? 'Plan, publish, and keep track of community activities for ' . $data['coordinator']['barangay'] . '.'
-    : 'Browse the published activities open to residents and volunteers of ' . $data['coordinator']['barangay'] . '.';
+    ? 'Plan, publish, and keep track of community activities for ' . (string) auth_config('barangay') . '.'
+    : 'Browse the published activities open to residents and volunteers of ' . (string) auth_config('barangay') . '.';
 $pageStyles = ['assets/css/activities.css'];
 $pageScripts = ['assets/js/activities.js'];
+$dataModeLabel = 'Live records';
 
 $summary = activity_summary($activities);
-$categories = activity_options($activities, 'category');
+$categoryOptions = $service->categories();
 $statuses = [
     'draft' => 'Draft',
     'published' => 'Published',
@@ -61,7 +58,7 @@ require __DIR__ . '/../includes/head.php';
         <main class="app-main" id="main">
             <div class="demo-strip" role="note">
                 <i class="bi bi-info-square" aria-hidden="true"></i>
-                <span><strong>Preview build.</strong> These activities, people, categories, and offices are fictional demonstration data. <?= $isStaff ? 'Category and office options are pending clarification and are not official barangay lists.' : 'Only published activities are shown to guests.' ?></span>
+                <span><strong>Live records.</strong> Activities are stored in TulongGIS. <?= $isStaff ? 'Staff can review every status; status changes are recorded in the activity history.' : 'Only published activities are shown to guests.' ?></span>
             </div>
 
             <header class="page-intro">
@@ -70,12 +67,12 @@ require __DIR__ . '/../includes/head.php';
                     <h2 class="page-title">Community activities</h2>
                     <p class="page-copy"><?= $isStaff ? 'Review the full activity record, narrow the list, and open any entry to manage its details.' : 'Browse published activities and open an entry to view its schedule, location, and participation details.' ?></p>
                 </div>
-                <?php if ($isStaff): ?>
+                <?php if ($canManage): ?>
                     <a class="btn btn--primary" href="activity-create.php">
                         <i class="bi bi-plus-lg" aria-hidden="true"></i>
                         <span>Create activity</span>
                     </a>
-                <?php else: ?>
+                <?php elseif ($authUser === null): ?>
                     <a class="btn btn--quiet" href="login.php">
                         <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i>
                         <span>Staff sign in</span>
@@ -88,7 +85,7 @@ require __DIR__ . '/../includes/head.php';
                     <div class="summary-cell">
                         <span class="summary-label">Total records</span>
                         <span class="summary-value"><?= (int) $summary['total'] ?></span>
-                        <span class="summary-note">Demonstration activities</span>
+                        <span class="summary-note">Stored activities</span>
                     </div>
                     <div class="summary-cell">
                         <span class="summary-label">Published</span>
@@ -138,8 +135,8 @@ require __DIR__ . '/../includes/head.php';
                         <label class="field-label" for="categoryFilter">Category</label>
                         <select class="form-select" id="categoryFilter">
                             <option value="">All categories</option>
-                            <?php foreach ($categories as $category): ?>
-                                <option value="<?= e($category) ?>"><?= e($category) ?></option>
+                            <?php foreach ($categoryOptions as $category): ?>
+                                <option value="<?= e((string) $category['name']) ?>"><?= e((string) $category['name']) ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
@@ -159,7 +156,8 @@ require __DIR__ . '/../includes/head.php';
                             (string) $activity['category'],
                             (string) $activity['office'],
                             (string) $activity['location'],
-                            (string) $activity['id'],
+                            (string) $activity['reference'],
+                            (string) $activity['description'],
                         ]));
                         ?>
                         <article class="ledger-entry"
@@ -182,7 +180,7 @@ require __DIR__ . '/../includes/head.php';
                                 </div>
 
                                 <h3 class="ledger-title">
-                                    <a href="activity-details.php?id=<?= e(urlencode((string) $activity['id'])) ?>">
+                                    <a href="activity-details.php?id=<?= (int) $activity['activity_id'] ?>">
                                         <?= e((string) $activity['title']) ?>
                                     </a>
                                 </h3>
@@ -223,8 +221,8 @@ require __DIR__ . '/../includes/head.php';
                             <div class="ledger-side">
                                 <span class="type-tag"><?= e(activity_participation_short((string) $activity['participation'])) ?></span>
                                 <span class="deadline"><?= e(activity_registration_note($activity)) ?></span>
-                                <span class="ledger-ref"><?= e((string) $activity['id']) ?></span>
-                                <a class="ledger-link" href="activity-details.php?id=<?= e(urlencode((string) $activity['id'])) ?>">
+                                <span class="ledger-ref"><?= e((string) $activity['reference']) ?></span>
+                                <a class="ledger-link" href="activity-details.php?id=<?= (int) $activity['activity_id'] ?>">
                                     <span>View details</span>
                                     <i class="bi bi-arrow-right" aria-hidden="true"></i>
                                 </a>
@@ -232,16 +230,20 @@ require __DIR__ . '/../includes/head.php';
                         </article>
                     <?php endforeach; ?>
 
-                    <div class="empty-state" id="activityEmpty" hidden>
+                    <div class="empty-state" id="activityEmpty"<?= $activities === [] ? '' : ' hidden' ?>>
                         <span class="empty-mark" aria-hidden="true"><i class="bi bi-search"></i></span>
-                        <h3>No activities match these filters</h3>
-                        <p><?= $isStaff ? 'Try a different search term, status, or category. The full demonstration ledger is still available.' : 'Try a different search term or category. All published demonstration activities remain available.' ?></p>
-                        <button class="btn btn--quiet" type="button" id="emptyReset">Clear filters</button>
+                        <h3><?= $activities === [] ? 'No activities yet' : 'No activities match these filters' ?></h3>
+                        <p><?= $activities === []
+                            ? ($isStaff ? 'Create the first activity to start the ledger.' : 'Published activities will appear here.')
+                            : ($isStaff ? 'Try a different search term, status, or category.' : 'Try a different search term or category.') ?></p>
+                        <button class="btn btn--quiet" type="button" id="emptyReset"<?= $activities === [] ? ' hidden' : '' ?>>Clear filters</button>
                     </div>
                 </div>
             </section>
 
-            <p class="footnote"><?= $isStaff ? 'Preview only. Search and filters work on this page, but no record is changed or saved. Status labels and available actions are demonstration behavior; exact transition rules remain pending clarification.' : 'Preview only. Only published demonstration activities are shown. Search and filters work on this page; no record is changed or saved.' ?></p>
+            <p class="footnote"><?= $isStaff
+                ? 'Search and filters work on the loaded records. Open an activity to edit it or change its status.'
+                : 'Only published activities are shown. Search and filters work on this page.' ?></p>
         </main>
     </div>
 </div>

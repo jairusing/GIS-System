@@ -4,6 +4,74 @@ Chronological record of development progress. Newest entries at the top.
 
 ---
 
+## 2026-12-14 - Stage 4 activity UI connected to the repository/service layer
+
+- Connected the approved Activity Management UI to `ActivityService` and
+  `ActivityRepository`. The listing, details, create, edit, and status-action pages now read
+  and write live PostgreSQL records instead of demonstration activity data.
+- Added `ActivityService::listActivities()` and repository list/read support with category,
+  office, creator, latest status note, and first-session data. The service still owns
+  validation, authorization, transactions, status transitions, history, and audit writes.
+- Added a presentation mapper (`activity_view()`), session formatting helpers, and
+  `includes/activity-ui.php` for form input/session normalization. Internal links use
+  `activity_id`; the generated `ACT-YYYY-NNNN` reference remains the visible record number.
+- Create and edit forms now POST to the server with CSRF protection, actor authorization,
+  server-side service validation, and field-level error rendering. New activities start as
+  drafts; status changes use the dedicated transition operation.
+- Replaced the single start/end form fields with repeatable activity sessions. Existing
+  sessions prefill the form; add/remove behavior is client-side only, with the service
+  enforcing at least one valid chronological session.
+- Details now render all sessions, live creator/account data, latest status note, and only the
+  approved status actions from `ActivityService::allowedTransitions()`. Cancelled and completed
+  records remain read-only and cannot be edited.
+- Guests see published activities only. Staff see and manage all records; create, edit, and
+  status actions require `manage_activities`, CSRF, and a signed-in actor.
+- Removed the unused demonstration activity dataset. Poster uploads remain out of scope for
+  Stage 4 and are shown as unavailable.
+- Added `scripts/verify_stage4.php`; it passed 22 checks and rolled back all fixtures.
+  PHP lint passed for 33 files and `node --check` passed for `activities.js`.
+- Database state after verification: 0 activities, 0 sessions, 0 status-history rows,
+  15 existing audit rows, and no Stage 4 fixtures.
+- Status: **Stage 4 complete and verified. Awaiting review before Stage 5.**
+
+---
+
+## 2026-12-14 - Stage 3 activity repository and service layer implemented
+
+- Added `includes/activity-repository.php` as the PDO data-access layer for categories,
+  offices, activities, sessions, status history, and audit events. All queries use prepared
+  statements; activity reads support row locking for updates and status changes.
+- Added `includes/activity-service.php` to own activity validation, business rules,
+  authorization checks, transactions, session synchronization, status transitions, and audit
+  writes. Validation covers required fields, participation-specific capacities, chronological
+  sessions, deadlines, lookup existence/active state, and allowed start statuses.
+- Added `auth_user_can()` in `includes/auth.php`; `auth_can()` now delegates to it so services
+  can evaluate permissions for an explicit staff actor without relying on the current session.
+- Activity creation supports starting as draft or published. It lets PostgreSQL assign the
+  `ACT-YYYY-NNNN` reference, stores sessions, writes the initial status-history row, and
+  records `activity.created`.
+- Editing locks the activity row, rejects cancelled/completed records, validates the full
+  input, replaces sessions, and records `activity.updated` with changed fields and a
+  session-change flag. Status changes use a dedicated transition operation with optional note;
+  activity updates cannot change status directly.
+- Status transitions enforce the approved matrix: draft to published/cancelled; published to
+  postponed/cancelled/completed; postponed to published/cancelled/completed; terminal states
+  have no outgoing transitions. Each transition writes history and `activity.status_changed`.
+- Inactive categories/offices are rejected only when newly selected; existing legacy inactive
+  references may remain unchanged.
+- Create, update, and status operations run in transactions. When called inside an existing
+  transaction, the service uses a savepoint so failures roll back only its own work.
+- Added `scripts/verify_stage3.php`. It passed 71 checks covering lookups, authorization,
+  creation, references, sessions, history, audit, editing, session replacement, validation,
+  inactive lookups, transitions, terminal restrictions, rollback, and database privileges.
+- No schema, trigger, or grant changes were made. The UI still uses demonstration data and
+  preview-only actions; no poster upload or Stage 4 work was started.
+- Database state after verification: 0 activities/sessions/history rows, 15 audit rows, and
+  no temporary fixture rows.
+- Status: **Stage 3 complete and verified. Awaiting review before Stage 4.**
+
+---
+
 ## 2026-12-13 - Stage 2 authentication and authorization implemented
 
 - Added `config/auth.php` and `includes/auth.php` for DB-backed staff sessions, login,

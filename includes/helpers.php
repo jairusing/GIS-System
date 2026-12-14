@@ -13,21 +13,6 @@ if (!function_exists('e')) {
     }
 }
 
-/**
- * @param array<int, array<string, mixed>> $activities
- * @return array<string, mixed>|null
- */
-function find_activity(array $activities, string $id): ?array
-{
-    foreach ($activities as $activity) {
-        if (($activity['id'] ?? '') === $id) {
-            return $activity;
-        }
-    }
-
-    return null;
-}
-
 function activity_date_label(string $date): string
 {
     $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
@@ -35,11 +20,95 @@ function activity_date_label(string $date): string
     return $parsed ? $parsed->format('j M Y') : $date;
 }
 
-function activity_date_long(string $date): string
+function activity_datetime(mixed $value): ?DateTimeImmutable
 {
-    $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+    if ($value instanceof DateTimeInterface) {
+        return DateTimeImmutable::createFromInterface($value)->setTimezone(new DateTimeZone('Asia/Manila'));
+    }
 
-    return $parsed ? $parsed->format('l, j F Y') : $date;
+    if (!is_string($value) || trim($value) === '') {
+        return null;
+    }
+
+    try {
+        return (new DateTimeImmutable($value))->setTimezone(new DateTimeZone('Asia/Manila'));
+    } catch (Throwable) {
+        return null;
+    }
+}
+
+/**
+ * Map a database activity record to the approved activity UI shape.
+ *
+ * @param array<string, mixed> $activity
+ * @return array<string, mixed>
+ */
+function activity_view(array $activity): array
+{
+    $sessions = [];
+    foreach ((array) ($activity['sessions'] ?? []) as $session) {
+        $startsAt = activity_datetime($session['starts_at'] ?? null);
+        $endsAt = activity_datetime($session['ends_at'] ?? null);
+
+        if ($startsAt === null || $endsAt === null) {
+            continue;
+        }
+
+        $sameDay = $startsAt->format('Y-m-d') === $endsAt->format('Y-m-d');
+        $sessions[] = [
+            'starts_at' => $session['starts_at'],
+            'ends_at' => $session['ends_at'],
+            'date' => $startsAt->format('D, j M Y'),
+            'start_time' => $startsAt->format('g:i A'),
+            'end_time' => $sameDay ? $endsAt->format('g:i A') : $endsAt->format('D, j M Y g:i A'),
+            'label' => $startsAt->format('D, j M Y')
+                . ' · ' . $startsAt->format('g:i A')
+                . ' – ' . ($sameDay ? $endsAt->format('g:i A') : $endsAt->format('D, j M Y g:i A')),
+        ];
+    }
+
+    $first = $sessions[0] ?? null;
+    $deadline = activity_datetime($activity['registration_deadline'] ?? null);
+    $createdAt = activity_datetime($activity['created_at'] ?? null);
+    $updatedAt = activity_datetime($activity['updated_at'] ?? null);
+    $description = trim((string) ($activity['description'] ?? ''));
+    $summary = trim((string) preg_replace('/\s+/u', ' ', $description));
+    $reference = (string) ($activity['reference'] ?? '');
+
+    return [
+        'id' => $reference,
+        'activity_id' => (int) ($activity['activity_id'] ?? 0),
+        'reference' => $reference,
+        'title' => (string) ($activity['title'] ?? ''),
+        'summary' => function_exists('mb_strimwidth')
+            ? mb_strimwidth($summary, 0, 180, '…')
+            : substr($summary, 0, 180),
+        'description' => $description,
+        'category' => (string) ($activity['category_name'] ?? ''),
+        'category_id' => (int) ($activity['category_id'] ?? 0),
+        'office' => (string) ($activity['office_name'] ?? ''),
+        'organizing_office_id' => (int) ($activity['organizing_office_id'] ?? 0),
+        'location' => (string) ($activity['location'] ?? ''),
+        'start_date' => $first !== null ? activity_datetime($first['starts_at'])->format('Y-m-d') : '',
+        'start_date_value' => $first !== null ? activity_datetime($first['starts_at'])->format('Y-m-d') : '',
+        'start_time' => $first !== null ? activity_datetime($first['starts_at'])->format('H:i') : '',
+        'end_time' => $first !== null ? activity_datetime($first['ends_at'])->format('H:i') : '',
+        'deadline' => $deadline?->format('Y-m-d') ?? '',
+        'participation' => (string) ($activity['participation_type'] ?? ''),
+        'attendees_registered' => 0,
+        'attendees_capacity' => (int) ($activity['attendee_capacity'] ?? 0),
+        'volunteers_registered' => 0,
+        'volunteers_capacity' => (int) ($activity['volunteer_capacity'] ?? 0),
+        'require_id' => (bool) ($activity['requires_identity_document'] ?? false),
+        'poster' => null,
+        'status' => (string) ($activity['status'] ?? 'draft'),
+        'status_note' => (string) ($activity['latest_status_note'] ?? ''),
+        'created_by_name' => (string) ($activity['creator_full_name'] ?? 'Unknown'),
+        'creator_name' => (string) ($activity['creator_name'] ?? ''),
+        'created_at' => $createdAt?->format('j M Y g:i A') ?? '',
+        'updated_at' => $updatedAt?->format('j M Y g:i A') ?? '',
+        'sessions' => $sessions,
+    ];
 }
 
 /**
@@ -147,83 +216,11 @@ function activity_registration_note(array $activity): string
     return 'Closes ' . activity_date_label((string) $activity['deadline']);
 }
 
-/**
- * Demonstration-only action availability. Exact status-transition rules remain
- * pending clarification and no action is persisted.
- *
- * @return array<int, array{key: string, label: string, icon: string, tone: string}>
- */
-function activity_status_actions(array $activity): array
-{
-    $catalogue = [
-        'publish' => [
-            'key' => 'publish',
-            'label' => 'Publish',
-            'icon' => 'bi-megaphone',
-            'tone' => 'primary',
-        ],
-        'postpone' => [
-            'key' => 'postpone',
-            'label' => 'Postpone',
-            'icon' => 'bi-calendar2-x',
-            'tone' => 'neutral',
-        ],
-        'cancel' => [
-            'key' => 'cancel',
-            'label' => 'Cancel',
-            'icon' => 'bi-x-octagon',
-            'tone' => 'danger',
-        ],
-        'complete' => [
-            'key' => 'complete',
-            'label' => 'Complete',
-            'icon' => 'bi-check2-circle',
-            'tone' => 'neutral',
-        ],
-    ];
-
-    $availability = [
-        'draft' => ['publish', 'cancel'],
-        'published' => ['postpone', 'cancel', 'complete'],
-        'postponed' => ['publish', 'cancel', 'complete'],
-        'cancelled' => [],
-        'completed' => [],
-    ];
-
-    $actions = [];
-    foreach ($availability[(string) $activity['status']] ?? [] as $key) {
-        $actions[] = $catalogue[$key];
-    }
-
-    return $actions;
-}
-
 function activity_creator_credit(array $activity): string
 {
     $manual = trim((string) ($activity['creator_name'] ?? ''));
 
     return $manual !== '' ? $manual : (string) ($activity['created_by_name'] ?? 'Unknown creator');
-}
-
-/**
- * @param array<int, array<string, mixed>> $activities
- * @return array<int, string>
- */
-function activity_options(array $activities, string $field): array
-{
-    $values = [];
-
-    foreach ($activities as $activity) {
-        $value = trim((string) ($activity[$field] ?? ''));
-        if ($value !== '') {
-            $values[$value] = $value;
-        }
-    }
-
-    $values = array_values($values);
-    sort($values);
-
-    return $values;
 }
 
 /**

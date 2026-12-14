@@ -7,6 +7,7 @@ $topbarTitle = $topbarTitle ?? 'Overview';
 $topbarSubtitle = $topbarSubtitle ?? ($staff !== null
     ? 'Welcome back, ' . $staff['first_name'] . '. Here is the current picture of community activities for ' . $staff['barangay'] . '.'
     : 'Browse published community activities for ' . (function_exists('auth_config') ? (string) auth_config('barangay') : 'Barangay Balele') . '.');
+$dataModeLabel = $dataModeLabel ?? 'Demonstration data';
 $flashes = function_exists('auth_take_flashes') ? auth_take_flashes() : [];
 ?>
 <header class="app-topbar">
@@ -18,8 +19,8 @@ $flashes = function_exists('auth_take_flashes') ? auth_take_flashes() : [];
     <div class="topbar-mobile-meta">
         <p class="topbar-date"><?= e($today) ?></p>
         <span class="demo-badge">
-            <i class="bi bi-cone-striped" aria-hidden="true"></i>
-            Demonstration data
+            <i class="bi bi-<?= $dataModeLabel === 'Live records' ? 'database-check' : 'cone-striped' ?>" aria-hidden="true"></i>
+            <?= e((string) $dataModeLabel) ?>
         </span>
     </div>
 </header>

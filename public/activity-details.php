@@ -2,15 +2,14 @@
 declare(strict_types=1);
 
 /**
- * TulongGIS — Activity details.
- * Fictional demonstration record. Guests may view published records only.
+ * TulongGIS — Activity details and status actions.
+ * Reads from the Stage 3 service and saves approved status transitions.
  */
 
 require __DIR__ . '/../includes/auth.php';
 require __DIR__ . '/../includes/helpers.php';
+require __DIR__ . '/../includes/activity-service.php';
 
-$data = require __DIR__ . '/../includes/data/sample-data.php';
-$activities = require __DIR__ . '/../includes/data/activities-data.php';
 $authUser = auth_user();
 
 if ($authUser !== null && $authUser['must_change_password']) {
@@ -18,12 +17,70 @@ if ($authUser !== null && $authUser['must_change_password']) {
 }
 
 $isStaff = $authUser !== null;
+$canManage = $authUser !== null && auth_user_can($authUser, 'manage_activities');
+$service = new ActivityService(db());
+$activityId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT);
+$record = is_int($activityId) && $activityId > 0 ? $service->getActivity($activityId) : null;
 
-$activityId = isset($_GET['id']) ? trim((string) $_GET['id']) : '';
-$activity = find_activity($activities, $activityId);
+if ($record !== null && !$isStaff && (string) $record['status'] !== 'published') {
+    $record = null;
+}
 
-if ($activity !== null && !$isStaff && (string) $activity['status'] !== 'published') {
-    $activity = null;
+if ($record !== null && $isStaff && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+    if (!auth_user_can($authUser, 'manage_activities')) {
+        http_response_code(403);
+        header('Content-Type: text/plain; charset=UTF-8');
+        echo 'Forbidden';
+        exit;
+    }
+
+    if (!auth_verify_csrf($_POST['csrf_token'] ?? null)) {
+        http_response_code(403);
+        header('Content-Type: text/plain; charset=UTF-8');
+        echo 'Forbidden';
+        exit;
+    }
+
+    $targetStatuses = [
+        'publish' => 'published',
+        'postpone' => 'postponed',
+        'cancel' => 'cancelled',
+        'complete' => 'completed',
+    ];
+    $action = strtolower(trim((string) ($_POST['action'] ?? '')));
+    $toStatus = $targetStatuses[$action] ?? '';
+
+    if ($toStatus === '') {
+        auth_flash('error', 'Select a valid activity action.');
+        auth_redirect('activity-details.php?id=' . (int) $record['activity_id']);
+    }
+
+    try {
+        $updated = $service->changeStatus(
+            (int) $record['activity_id'],
+            $toStatus,
+            (string) ($_POST['note'] ?? ''),
+            $authUser
+        );
+        auth_flash('success', 'Activity ' . $updated['reference'] . ' is now ' . activity_status_label($toStatus) . '.');
+        auth_redirect('activity-details.php?id=' . (int) $updated['activity_id']);
+    } catch (ActivityValidationException $exception) {
+        $errors = $exception->errors();
+        auth_flash('error', (string) reset($errors));
+        auth_redirect('activity-details.php?id=' . (int) $record['activity_id']);
+    } catch (ActivityConflictException | ActivityNotFoundException $exception) {
+        auth_flash('error', $exception->getMessage());
+        auth_redirect('activity-details.php?id=' . (int) $record['activity_id']);
+    } catch (ActivityAuthorizationException) {
+        http_response_code(403);
+        header('Content-Type: text/plain; charset=UTF-8');
+        echo 'Forbidden';
+        exit;
+    } catch (Throwable $exception) {
+        error_log('TulongGIS activity status change failed: ' . $exception->getMessage());
+        auth_flash('error', 'The status change could not be saved. Please try again.');
+        auth_redirect('activity-details.php?id=' . (int) $record['activity_id']);
+    }
 }
 
 $pageDescription = $isStaff
@@ -32,13 +89,14 @@ $pageDescription = $isStaff
 $activeNav = 'activities';
 $pageStyles = ['assets/css/activities.css'];
 $pageScripts = ['assets/js/activities.js'];
+$dataModeLabel = 'Live records';
 
-if ($activity === null) {
+if ($record === null) {
     http_response_code(404);
     $pageTitle = 'Activity not found';
     $topbarTitle = 'Activity details';
     $topbarSubtitle = $isStaff
-        ? 'The requested demonstration record could not be found.'
+        ? 'The requested activity record could not be found.'
         : 'Published activity records are available from the public activities list.';
 
     require __DIR__ . '/../includes/head.php';
@@ -55,7 +113,7 @@ if ($activity === null) {
                     <span class="not-found-mark" aria-hidden="true"><i class="bi bi-file-earmark-x"></i></span>
                     <p class="eyebrow">Record unavailable</p>
                     <h2>This activity could not be found</h2>
-                    <p>The record may not exist in the demonstration dataset, or the link may be incomplete.</p>
+                    <p>The record may not exist, or the link may be incomplete.</p>
                     <a class="btn btn--primary" href="activities.php">
                         <i class="bi bi-arrow-left" aria-hidden="true"></i>
                         <span>Return to activities</span>
@@ -69,6 +127,7 @@ if ($activity === null) {
     exit;
 }
 
+$activity = activity_view($record);
 $pageTitle = 'Activity details';
 $topbarTitle = 'Activity details';
 $topbarSubtitle = $isStaff
@@ -76,7 +135,19 @@ $topbarSubtitle = $isStaff
     : 'Review the published schedule, location, and participation details.';
 
 $status = (string) $activity['status'];
-$statusActions = $isStaff ? activity_status_actions($activity) : [];
+$isTerminal = in_array($status, ['cancelled', 'completed'], true);
+$actionCatalogue = [
+    'published' => ['key' => 'publish', 'label' => 'Publish', 'icon' => 'bi-megaphone', 'tone' => 'primary'],
+    'postponed' => ['key' => 'postpone', 'label' => 'Postpone', 'icon' => 'bi-calendar2-x', 'tone' => 'neutral'],
+    'cancelled' => ['key' => 'cancel', 'label' => 'Cancel', 'icon' => 'bi-x-octagon', 'tone' => 'danger'],
+    'completed' => ['key' => 'complete', 'label' => 'Complete', 'icon' => 'bi-check2-circle', 'tone' => 'neutral'],
+];
+$statusActions = [];
+if ($canManage) {
+    foreach ($service->allowedTransitions($status) as $toStatus) {
+        $statusActions[] = $actionCatalogue[$toStatus];
+    }
+}
 $dateParts = activity_date_parts((string) $activity['start_date']);
 $attendeePercent = activity_capacity_percent((int) $activity['attendees_registered'], (int) $activity['attendees_capacity']);
 $volunteerPercent = activity_capacity_percent((int) $activity['volunteers_registered'], (int) $activity['volunteers_capacity']);
@@ -93,13 +164,13 @@ require __DIR__ . '/../includes/head.php';
         <main class="app-main" id="main">
             <div class="demo-strip" role="note">
                 <i class="bi bi-info-square" aria-hidden="true"></i>
-                <span><strong>Preview build.</strong> This activity and its people, offices, and figures are fictional demonstration data. <?= $isStaff ? 'Nothing on this page changes a real record.' : 'Only published activities are shown to guests.' ?></span>
+                <span><strong>Live records.</strong> This activity is stored in TulongGIS. <?= $isStaff ? 'Status changes are saved and recorded in the activity history.' : 'Only published activities are shown to guests.' ?></span>
             </div>
 
             <nav class="breadcrumb-line" aria-label="Breadcrumb">
                 <a href="activities.php"><i class="bi bi-arrow-left" aria-hidden="true"></i> Activities</a>
                 <span class="breadcrumb-sep" aria-hidden="true">/</span>
-                <span aria-current="page"><?= e((string) $activity['id']) ?></span>
+                <span aria-current="page"><?= e((string) $activity['reference']) ?></span>
             </nav>
 
             <header class="detail-hero">
@@ -115,8 +186,8 @@ require __DIR__ . '/../includes/head.php';
                     <p class="detail-summary"><?= e((string) $activity['summary']) ?></p>
                 </div>
                 <div class="detail-hero-actions">
-                    <?php if ($isStaff): ?>
-                        <a class="btn btn--quiet" href="activity-edit.php?id=<?= e(urlencode((string) $activity['id'])) ?>">
+                    <?php if ($canManage && !$isTerminal): ?>
+                        <a class="btn btn--quiet" href="activity-edit.php?id=<?= (int) $activity['activity_id'] ?>">
                             <i class="bi bi-pencil-square" aria-hidden="true"></i>
                             <span>Edit activity</span>
                         </a>
@@ -134,7 +205,7 @@ require __DIR__ . '/../includes/head.php';
                     <section class="detail-section" aria-labelledby="about-activity-title">
                         <div class="section-head">
                             <h3 class="section-title" id="about-activity-title">About this activity</h3>
-                            <span class="section-note"><?= e((string) $activity['id']) ?></span>
+                            <span class="section-note"><?= e((string) $activity['reference']) ?></span>
                         </div>
                         <div class="prose">
                             <?php foreach ($descriptionParagraphs as $paragraph): ?>
@@ -146,17 +217,15 @@ require __DIR__ . '/../includes/head.php';
                     <section class="detail-section" aria-labelledby="schedule-title">
                         <div class="section-head">
                             <h3 class="section-title" id="schedule-title">Schedule &amp; location</h3>
-                            <span class="section-note">Local barangay time</span>
+                            <span class="section-note">Asia/Manila time</span>
                         </div>
                         <div class="fact-grid">
-                            <div class="fact">
-                                <span class="fact-label">Date</span>
-                                <span class="fact-value"><?= e(activity_date_long((string) $activity['start_date'])) ?></span>
-                            </div>
-                            <div class="fact">
-                                <span class="fact-label">Time</span>
-                                <span class="fact-value"><?= e(activity_time_label($activity)) ?></span>
-                            </div>
+                            <?php foreach ($activity['sessions'] as $index => $session): ?>
+                                <div class="fact">
+                                    <span class="fact-label">Session <?= (int) $index + 1 ?></span>
+                                    <span class="fact-value"><?= e((string) $session['label']) ?></span>
+                                </div>
+                            <?php endforeach; ?>
                             <div class="fact">
                                 <span class="fact-label">Location</span>
                                 <span class="fact-value"><?= e((string) $activity['location']) ?></span>
@@ -166,7 +235,7 @@ require __DIR__ . '/../includes/head.php';
                                 <span class="fact-value"><?= e(activity_date_label((string) $activity['deadline'])) ?></span>
                             </div>
                         </div>
-                        <p class="section-footnote">Schedule formatting and timezone handling remain pending clarification. Times are shown as entered for this preview.</p>
+                        <p class="section-footnote">Session times are stored and displayed in Asia/Manila.</p>
                     </section>
 
                     <section class="detail-section" aria-labelledby="participation-title">
@@ -240,12 +309,12 @@ require __DIR__ . '/../includes/head.php';
                             <?php if ($isStaff): ?>
                                 <div class="fact">
                                     <span class="fact-label">Created by account</span>
-                                    <span class="fact-value"><?= e((string) $activity['created_by_name']) ?> · Coordinator</span>
+                                    <span class="fact-value"><?= e((string) $activity['created_by_name']) ?></span>
                                 </div>
                             <?php endif; ?>
                             <div class="fact">
                                 <span class="fact-label">Record reference</span>
-                                <span class="fact-value mono-value"><?= e((string) $activity['id']) ?></span>
+                                <span class="fact-value mono-value"><?= e((string) $activity['reference']) ?></span>
                             </div>
                         </div>
                     </section>
@@ -253,21 +322,17 @@ require __DIR__ . '/../includes/head.php';
 
                 <aside class="detail-aside" aria-label="Activity summary and actions">
                     <div class="poster-frame">
-                        <?php if (!empty($activity['poster'])): ?>
-                            <img src="<?= e((string) $activity['poster']) ?>" alt="Poster for <?= e((string) $activity['title']) ?>">
-                        <?php else: ?>
-                            <div class="poster-placeholder" aria-label="No poster provided">
-                                <span class="poster-date" aria-hidden="true">
-                                    <span><?= e($dateParts['day']) ?></span>
-                                    <span><?= e($dateParts['month']) ?></span>
-                                </span>
-                                <i class="bi bi-image" aria-hidden="true"></i>
-                                <span class="poster-caption">No poster provided</span>
-                            </div>
-                        <?php endif; ?>
+                        <div class="poster-placeholder" aria-label="No poster provided">
+                            <span class="poster-date" aria-hidden="true">
+                                <span><?= e($dateParts['day']) ?></span>
+                                <span><?= e($dateParts['month']) ?></span>
+                            </span>
+                            <i class="bi bi-image" aria-hidden="true"></i>
+                            <span class="poster-caption">No poster provided</span>
+                        </div>
                         <div class="poster-foot">
                             <span class="type-tag"><?= e(activity_participation_short((string) $activity['participation'])) ?></span>
-                            <span class="poster-ref"><?= e((string) $activity['id']) ?></span>
+                            <span class="poster-ref"><?= e((string) $activity['reference']) ?></span>
                         </div>
                     </div>
 
@@ -290,23 +355,25 @@ require __DIR__ . '/../includes/head.php';
                             <p class="aside-copy">No status note has been recorded for this activity.</p>
                         <?php endif; ?>
 
-                        <?php if ($statusActions !== []): ?>
+                        <?php if ($canManage && $statusActions !== []): ?>
                             <div class="action-stack" aria-label="Available status actions">
                                 <?php foreach ($statusActions as $action): ?>
-                                    <button class="btn btn--<?= e($action['tone']) === 'primary' ? 'primary' : (e($action['tone']) === 'danger' ? 'danger' : 'quiet') ?> btn--block"
+                                    <button class="btn btn--<?= $action['tone'] === 'primary' ? 'primary' : ($action['tone'] === 'danger' ? 'danger' : 'quiet') ?> btn--block"
                                             type="button"
                                             data-activity-action="<?= e($action['key']) ?>"
                                             data-activity-title="<?= e((string) $activity['title']) ?>"
-                                            data-activity-ref="<?= e((string) $activity['id']) ?>"
+                                            data-activity-ref="<?= e((string) $activity['reference']) ?>"
                                             data-action-label="<?= e($action['label']) ?>">
                                         <i class="bi <?= e($action['icon']) ?>" aria-hidden="true"></i>
                                         <span><?= e($action['label']) ?> activity</span>
                                     </button>
                                 <?php endforeach; ?>
                             </div>
-                            <p class="aside-footnote">Action availability is demonstration behavior. Exact status-transition rules remain pending clarification.</p>
+                            <p class="aside-footnote">Only the approved status transitions are offered. Every change is recorded in the activity history.</p>
+                        <?php elseif ($canManage): ?>
+                            <p class="aside-copy">This record is closed and has no further status actions.</p>
                         <?php else: ?>
-                            <p class="aside-copy">No further status actions are available for this record in the preview.</p>
+                            <p class="aside-copy">Your account cannot change this activity's status.</p>
                         <?php endif; ?>
                     </section>
 
@@ -325,58 +392,56 @@ require __DIR__ . '/../includes/head.php';
                             </div>
                             <div>
                                 <dt>Visibility</dt>
-                                <dd><?= $status === 'published' ? 'Visible to guests in the full system' : 'Not publicly visible' ?></dd>
+                                <dd><?= $status === 'published' ? 'Visible to guests' : 'Not publicly visible' ?></dd>
                             </div>
                         </dl>
                         <div class="preview-callout">
-                            <i class="bi bi-cone-striped" aria-hidden="true"></i>
-                            <p><strong>Preview only.</strong> No status change is saved. The backend phase will enforce the approved workflow.</p>
+                            <i class="bi bi-clock-history" aria-hidden="true"></i>
+                            <p><strong>History kept.</strong> Status changes and activity edits are written to the audit history.</p>
                         </div>
                     </section>
                     <?php endif; ?>
                 </aside>
             </div>
-
-            <?php if ($isStaff): ?>
-                <div class="inline-notice" id="activityActionNotice" role="status" hidden>
-                    <i class="bi bi-check2-circle" aria-hidden="true"></i>
-                    <span></span>
-                </div>
-            <?php endif; ?>
         </main>
     </div>
 </div>
 
 <?php if ($isStaff): ?>
 <dialog class="activity-dialog" id="activityActionDialog" aria-labelledby="actionDialogTitle" aria-describedby="actionDialogBody">
-    <div class="dialog-head">
-        <span class="dialog-kicker">Preview action</span>
-        <button class="dialog-close" type="button" data-dialog-close aria-label="Close action preview">
-            <i class="bi bi-x-lg" aria-hidden="true"></i>
-        </button>
-    </div>
-    <h2 class="dialog-title" id="actionDialogTitle">Confirm action</h2>
-    <p class="dialog-copy" id="actionDialogBody"></p>
+    <form method="post" action="activity-details.php?id=<?= (int) $activity['activity_id'] ?>">
+        <?= auth_csrf_input() ?>
+        <input type="hidden" name="action" id="actionDialogAction" value="">
 
-    <div class="dialog-record">
-        <span class="dialog-record-title" id="actionDialogActivity"></span>
-        <span class="dialog-record-ref" id="actionDialogRef"></span>
-    </div>
+        <div class="dialog-head">
+            <span class="dialog-kicker">Status action</span>
+            <button class="dialog-close" type="button" data-dialog-close aria-label="Close status action">
+                <i class="bi bi-x-lg" aria-hidden="true"></i>
+            </button>
+        </div>
+        <h2 class="dialog-title" id="actionDialogTitle">Confirm action</h2>
+        <p class="dialog-copy" id="actionDialogBody"></p>
 
-    <label class="dialog-note" id="actionDialogNoteWrap" for="actionDialogNote" hidden>
-        <span class="field-label">Optional note</span>
-        <textarea class="form-input" id="actionDialogNote" rows="3" placeholder="Add context for the preview (not saved)"></textarea>
-    </label>
+        <div class="dialog-record">
+            <span class="dialog-record-title" id="actionDialogActivity"></span>
+            <span class="dialog-record-ref" id="actionDialogRef"></span>
+        </div>
 
-    <div class="dialog-warning">
-        <i class="bi bi-info-circle" aria-hidden="true"></i>
-        <span>This is a visual preview. Nothing will be published, postponed, cancelled, or completed.</span>
-    </div>
+        <label class="dialog-note" id="actionDialogNoteWrap" for="actionDialogNote" hidden>
+            <span class="field-label">Optional note</span>
+            <textarea class="form-input" id="actionDialogNote" name="note" rows="3" maxlength="1000" placeholder="Add context for this change"></textarea>
+        </label>
 
-    <div class="dialog-actions">
-        <button class="btn btn--quiet" type="button" data-dialog-close>Keep as is</button>
-        <button class="btn btn--primary" type="button" id="actionDialogConfirm">Confirm preview</button>
-    </div>
+        <div class="dialog-warning">
+            <i class="bi bi-info-circle" aria-hidden="true"></i>
+            <span>This saves the status change and adds it to the activity history.</span>
+        </div>
+
+        <div class="dialog-actions">
+            <button class="btn btn--quiet" type="button" data-dialog-close>Keep as is</button>
+            <button class="btn btn--primary" type="submit" id="actionDialogConfirm">Confirm action</button>
+        </div>
+    </form>
 </dialog>
 <?php endif; ?>
 

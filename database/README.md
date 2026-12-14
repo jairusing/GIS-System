@@ -3,7 +3,9 @@
 PostgreSQL 18 database foundation for Activity Management. Stage 1 creates the
 database, roles, tables, indexes, functions, triggers, seed reference data, and
 least-privilege grants. Stage 2 adds application authentication on top of
-`staff_users`; it does **not** implement registration or activity persistence.
+`staff_users`. Stage 3 adds the PHP repository/service layer for activity persistence, and
+Stage 4 connects the activity UI to it. Their verification uses this schema and commits no
+test data. Registration workflows remain unimplemented.
 
 ## Roles
 
@@ -53,6 +55,29 @@ php scripts\verify_stage1.php
 ```
 
 Both commands must pass before Stage 1 is considered complete.
+
+Stage 3 verification connects as `tulonggis_app`, exercises the activity
+repository/service layer inside a transaction, and rolls all test data back. Inactive
+lookup fixtures use a separate admin connection:
+
+```powershell
+$env:TULONGGIS_DB_ADMIN_USER='postgres'
+$env:TULONGGIS_DB_ADMIN_PASSWORD='<postgres-password>'
+php scripts\verify_stage3.php
+```
+
+The Stage 3 run must report all checks as passed and leave 0 activities, 0 sessions,
+0 status-history rows, and no temporary lookup fixtures.
+
+Stage 4 verification exercises the connected activity UI pages and service actions inside a
+transaction and rolls all fixtures back:
+
+```powershell
+php scripts\verify_stage4.php
+```
+
+The Stage 4 run must report 22 of 22 checks passed and leave no activities, sessions, or
+status-history fixtures.
 
 ## Configuration
 

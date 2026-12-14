@@ -70,20 +70,23 @@ Residents do not need accounts in the initial prototype.
   barangay's approved retention policy.
 
 ## 6. Current Phase
-**Phase 2 — Activity Management UI (preview-only); Stage 1 database foundation and
-Stage 2 authentication complete.**
+**Activity Management UI live with PostgreSQL; Stage 1 database foundation, Stage 2
+authentication, Stage 3 activity repository/service, and Stage 4 UI integration complete.**
 
 - The Civic Ledger Coordinator Dashboard design is approved.
-- Activity listing, create, edit, details, and status-action previews are implemented.
-- Search, filters, validation, poster preview, and confirmations operate locally in the browser.
+- Activity listing, create, edit, details, and approved status actions are implemented.
+- Search and filters operate on live records; create/edit use browser and server validation.
 - PostgreSQL 18.6 database `tulonggis`, roles, Activity Management schema, triggers, and
   least-privilege grants are implemented and verified.
 - Staff login, first-login password change, logout, idle timeout, CSRF, route protection,
   and role checks are implemented. Guests see published activities only.
-- No activity persistence, registration/resident data, file upload, or staff-account
-  administration screens yet.
-- Activity statuses/transitions are confirmed and enforced in PostgreSQL; official
-  categories/offices and remaining screen scope remain pending clarification.
+- Activity creation, editing, session synchronization, status transitions, history, and audit
+  writes are implemented in the Stage 3 repository/service layer and verified.
+- The activity UI is connected to the service. The dashboard still uses demonstration sample
+  data. Registration/resident data, file upload, and staff-account administration screens are
+  not implemented.
+- Activity statuses/transitions are confirmed and enforced in PostgreSQL and the service;
+  official categories/offices and remaining screen scope remain pending clarification.
 
 ## 7. Documentation Convention
 - All approved requirements and decisions are recorded in `docs/`.
@@ -93,7 +96,9 @@ Stage 2 authentication complete.**
   (see `FUTURE_RECOMMENDATIONS.md`).
 
 ## 8. Status
-Phase 2 (Activity Management UI) — **preview complete / awaiting review**.
+Activity Management UI — **live and verified**.
 Stage 1 (database foundation) — **complete / verified**.
 Stage 2 (authentication and authorization) — **complete / verified**.
-The approved dashboard remains the visual baseline. Authentication is the next stage.
+Stage 3 (activity repository/service layer) — **complete / verified**.
+Stage 4 (activity UI integration) — **complete / verified; awaiting review**.
+The approved dashboard remains the visual baseline. Stage 5 is the next stage.

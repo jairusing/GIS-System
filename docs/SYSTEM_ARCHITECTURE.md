@@ -3,8 +3,9 @@
 ## 1. Overview
 TulongGIS is a plain-PHP web application organized in a modular, beginner-friendly structure.
 It uses server-rendered PHP partials for layout and a PostgreSQL 18.6 database foundation.
-Stage 2 authentication is wired to public/staff routes; activity content is still
-demonstration data. No Laravel, React, or Node.js is used.
+Stage 2 authentication is wired to public/staff routes; a Stage 3 activity repository/service
+layer exists but is not yet connected to the activity pages, which still use demonstration
+data. No Laravel, React, or Node.js is used.
 
 ## 2. Directory Structure
 
@@ -31,6 +32,8 @@ TulongGIS/
 │  ├─ footer.php
 │  ├─ helpers.php          # Presentation helpers
 │  ├─ activity-form.php    # Shared create/edit form
+│  ├─ activity-repository.php # PDO activity data access
+│  ├─ activity-service.php    # Activity validation/workflows
 │  ├─ db.php               # PDO connection helper
 │  ├─ data/                # Sample/demo data
 │  └─ sections/            # Dashboard section partials
@@ -53,10 +56,12 @@ TulongGIS/
 4. Guests may open `activities.php` and published `activity-details.php` records.
    `index.php`, create, edit, and password-change require a signed-in staff account.
 5. Dashboard sections read fictional data from `includes/data/sample-data.php`.
-6. Activity pages use `includes/helpers.php` and fictional records from
-   `includes/data/activities-data.php`; create/edit share `includes/activity-form.php`.
-7. Client-side filtering, validation, live previews, and status confirmations run in
-   `assets/js/activities.js`. No activity is persisted in this stage.
+6. Activity pages call `ActivityService`/`ActivityRepository` for live records; create/edit
+   share `includes/activity-form.php`, and `includes/activity-ui.php` normalizes form input.
+   Listing/details read through the service; writes use CSRF, route guards, and service
+   validation.
+7. Client-side filtering, form checks, live previews, and status dialogs run in
+   `assets/js/activities.js`. Persistence is always performed server-side.
 
 ## 4. Layering
 - **Presentation:** HTML/CSS/JS in `public/`, Bootstrap 5, Bootstrap Icons, Chart.js.
@@ -64,10 +69,12 @@ TulongGIS/
   activity form.
 - **Authentication:** `includes/auth.php` + `config/auth.php` provide DB-backed staff
   sessions, CSRF, timeout, password changes, role checks, and guest/staff guards.
-- **Data:** Staff authentication uses PostgreSQL; activity content remains demonstration
-  data in `includes/data/` until Stage 3.
 - **Data access foundation:** PDO helper in `includes/db.php` against PostgreSQL 18.6;
   least-privilege application role `tulonggis_app`.
+- **Activity persistence:** `includes/activity-repository.php` contains prepared queries and
+  `includes/activity-service.php` contains validation, authorization, transactions, status
+  transitions, session synchronization, history, and audit writes. Activity pages call this
+  service directly.
 
 ## 5. Security Architecture (implemented in part)
 - Only `public/` is web-accessible; `includes/`, `config/`, `database/`, `scripts/`, and
@@ -94,8 +101,9 @@ TulongGIS/
 - Sharp corners and square buttons.
 
 ## 7. Current State
-Coordinator Dashboard and preview-only Activity Management UI are implemented.
+Coordinator Dashboard and the PostgreSQL-backed Activity Management UI are implemented.
 The Stage 1 PostgreSQL database foundation, roles, migrations, PDO helper, and verification
-are implemented. Stage 2 staff authentication and route protection are implemented.
-Activity persistence, registration, identity documents, attendance, documentation, staff
-administration screens, and later DBA phases are **not implemented**.
+are implemented. Stage 2 staff authentication and route protection are implemented. The
+Stage 3 activity repository/service layer is implemented and verified, and Stage 4 connects
+the activity pages to it. Registration, identity documents, attendance, documentation, staff administration
+screens, poster uploads, and later DBA phases are **not implemented**.

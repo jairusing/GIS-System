@@ -7,6 +7,7 @@ $mastheadBarangay = (string) ($mastheadUser['barangay'] ?? $mastheadStaff['baran
 $mastheadBrandHref = $mastheadUser !== null ? 'index.php' : 'activities.php';
 $mastheadToday = date('l, j F Y');
 $showSidebarToggle = $showSidebarToggle ?? true;
+$dataModeLabel = $dataModeLabel ?? 'Demonstration data';
 ?>
 <header class="app-masthead">
     <div class="masthead-left">
@@ -26,8 +27,8 @@ $showSidebarToggle = $showSidebarToggle ?? true;
     <div class="masthead-meta">
         <p class="masthead-date"><?= e($mastheadToday) ?></p>
         <span class="demo-badge">
-            <i class="bi bi-cone-striped" aria-hidden="true"></i>
-            Demonstration data
+            <i class="bi bi-<?= $dataModeLabel === 'Live records' ? 'database-check' : 'cone-striped' ?>" aria-hidden="true"></i>
+            <?= e((string) $dataModeLabel) ?>
         </span>
     </div>
 </header>

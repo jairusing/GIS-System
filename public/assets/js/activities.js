@@ -1,13 +1,18 @@
 /*
  * TulongGIS — Activity Management behavior.
- * Phase 2 UI prototype. Filters, form checks, and action confirmations are local
- * only. No backend calls, uploads, or data persistence.
+ * Search/filter, form checks, and status dialogs. Saving happens on the server.
  */
 (function () {
     'use strict';
 
     function byId(id) {
         return document.getElementById(id);
+    }
+
+    function radioValue(name) {
+        var checked = document.querySelector('input[name="' + name + '"]:checked');
+
+        return checked ? checked.value : '';
     }
 
     function formatDate(value) {
@@ -51,10 +56,28 @@
         return text.slice(0, Math.max(0, limit - 1)).trim() + '…';
     }
 
-    function radioValue(name) {
-        var checked = document.querySelector('input[name="' + name + '"]:checked');
+    function openDialog(dialog) {
+        if (!dialog) {
+            return;
+        }
 
-        return checked ? checked.value : '';
+        if (typeof dialog.showModal === 'function') {
+            dialog.showModal();
+        } else {
+            dialog.setAttribute('open', '');
+        }
+    }
+
+    function closeDialog(dialog) {
+        if (!dialog) {
+            return;
+        }
+
+        if (typeof dialog.close === 'function') {
+            dialog.close();
+        } else {
+            dialog.removeAttribute('open');
+        }
     }
 
     /* ---------------------------------------------------------------
@@ -146,16 +169,9 @@
         var officeInput = byId('activityOffice');
         var descriptionInput = byId('activityDescription');
         var locationInput = byId('activityLocation');
-        var startDateInput = byId('activityStartDate');
-        var startTimeInput = byId('activityStartTime');
-        var endTimeInput = byId('activityEndTime');
         var deadlineInput = byId('activityDeadline');
         var attendeeCapacityInput = byId('attendeeCapacity');
         var volunteerCapacityInput = byId('volunteerCapacity');
-        var posterInput = byId('activityPoster');
-        var posterName = byId('activityPosterName');
-        var previewImage = byId('formPreviewImage');
-        var previewPlaceholder = byId('formPreviewPlaceholder');
         var previewTitle = form.querySelector('[data-preview-title]');
         var previewCopy = form.querySelector('[data-preview-copy]');
         var previewCategory = form.querySelector('[data-preview-category]');
@@ -170,9 +186,73 @@
         var formAlert = byId('formAlert');
         var formDialog = byId('formPreviewDialog');
         var formPreviewSummary = byId('formPreviewSummary');
-        var formPreviewDestination = byId('formPreviewDestination');
+        var formPreviewSubmit = byId('formPreviewSubmit');
+        var sessionRows = byId('sessionRows');
+        var addSession = byId('addSession');
+
+        function sessionInputs() {
+            return Array.prototype.slice.call(form.querySelectorAll('[data-session-row]')).map(function (row) {
+                return {
+                    row: row,
+                    date: row.querySelector('[name="session_date[]"]'),
+                    start: row.querySelector('[name="session_start[]"]'),
+                    end: row.querySelector('[name="session_end[]"]')
+                };
+            });
+        }
+
+        function renumberSessions() {
+            sessionInputs().forEach(function (session, index) {
+                var number = index + 1;
+                if (session.date) {
+                    session.date.id = 'sessionDate' + number;
+                }
+                if (session.start) {
+                    session.start.id = 'sessionStart' + number;
+                }
+                if (session.end) {
+                    session.end.id = 'sessionEnd' + number;
+                }
+
+                var labels = session.row.querySelectorAll('label');
+                if (labels[0]) {
+                    labels[0].textContent = 'Session ' + number + ' date';
+                    labels[0].setAttribute('for', 'sessionDate' + number);
+                }
+                if (labels[1]) {
+                    labels[1].textContent = 'Start time';
+                    labels[1].setAttribute('for', 'sessionStart' + number);
+                }
+                if (labels[2]) {
+                    labels[2].textContent = 'End time';
+                    labels[2].setAttribute('for', 'sessionEnd' + number);
+                }
+            });
+        }
+
+        function syncCapacityFields() {
+            var type = radioValue('participation_type');
+            var showAttendees = type === 'attendees' || type === 'both';
+            var showVolunteers = type === 'volunteers' || type === 'both';
+
+            form.querySelectorAll('[data-capacity-field]').forEach(function (field) {
+                var key = field.getAttribute('data-capacity-field');
+                var show = key === 'attendees' ? showAttendees : showVolunteers;
+                var input = field.querySelector('input');
+
+                field.hidden = !show;
+                if (input) {
+                    input.disabled = !show;
+                    if (!show) {
+                        clearError(input.name);
+                    }
+                }
+            });
+        }
 
         function updatePreview() {
+            var first = sessionInputs()[0] || null;
+
             if (previewTitle) {
                 previewTitle.textContent = titleInput && titleInput.value.trim() !== ''
                     ? titleInput.value.trim()
@@ -187,19 +267,19 @@
 
             if (previewCategory) {
                 previewCategory.textContent = categoryInput && categoryInput.value !== ''
-                    ? categoryInput.value
+                    ? (categoryInput.options[categoryInput.selectedIndex] || {}).text || 'Category'
                     : 'Category';
             }
 
             if (previewDate) {
-                previewDate.textContent = startDateInput && startDateInput.value !== ''
-                    ? formatDate(startDateInput.value)
+                previewDate.textContent = first && first.date && first.date.value !== ''
+                    ? formatDate(first.date.value)
                     : 'Not set';
             }
 
             if (previewTime) {
-                var start = startTimeInput ? startTimeInput.value : '';
-                var end = endTimeInput ? endTimeInput.value : '';
+                var start = first && first.start ? first.start.value : '';
+                var end = first && first.end ? first.end.value : '';
                 previewTime.textContent = (start || end)
                     ? [start, end].filter(Boolean).join(' – ')
                     : 'Not set';
@@ -212,7 +292,7 @@
             }
 
             if (previewParticipation) {
-                previewParticipation.textContent = participationLabel(radioValue('participation'));
+                previewParticipation.textContent = participationLabel(radioValue('participation_type'));
             }
 
             if (previewDeadline) {
@@ -221,8 +301,8 @@
                     : 'Not set';
             }
 
-            if (startDateInput && startDateInput.value) {
-                var parts = startDateInput.value.split('-');
+            if (first && first.date && first.date.value) {
+                var parts = first.date.value.split('-');
                 if (parts.length === 3) {
                     var date = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
                     if (!isNaN(date.getTime())) {
@@ -244,30 +324,6 @@
             }
         }
 
-        function syncCapacityFields() {
-            var type = radioValue('participation');
-            var showAttendees = type === 'attendees' || type === 'both';
-            var showVolunteers = type === 'volunteers' || type === 'both';
-
-            form.querySelectorAll('[data-capacity-field]').forEach(function (field) {
-                var key = field.getAttribute('data-capacity-field');
-                var show = key === 'attendees' ? showAttendees : showVolunteers;
-                var input = field.querySelector('input');
-
-                field.hidden = !show;
-                if (input) {
-                    input.disabled = !show;
-                    if (!show) {
-                        clearError(input.name);
-                    }
-                }
-            });
-        }
-
-        function controlFor(name) {
-            return form.querySelector('[name="' + name + '"]');
-        }
-
         function clearError(name) {
             if (!name) {
                 return;
@@ -279,11 +335,15 @@
                 error.hidden = true;
             }
 
-            form.querySelectorAll('[name="' + name + '"]').forEach(function (control) {
+            var controls = name === 'sessions'
+                ? form.querySelectorAll('[name="session_date[]"], [name="session_start[]"], [name="session_end[]"]')
+                : form.querySelectorAll('[name="' + name + '"]');
+            controls.forEach(function (control) {
                 control.classList.remove('is-invalid');
+                control.removeAttribute('aria-invalid');
             });
 
-            if (name === 'participation' && participationChoices) {
+            if (name === 'participation_type' && participationChoices) {
                 participationChoices.classList.remove('choice-grid--error');
             }
         }
@@ -295,16 +355,23 @@
                 error.hidden = false;
             }
 
-            var controls = form.querySelectorAll('[name="' + name + '"]');
+            var controls = name === 'sessions'
+                ? form.querySelectorAll('[name="session_date[]"], [name="session_start[]"], [name="session_end[]"]')
+                : form.querySelectorAll('[name="' + name + '"]');
             controls.forEach(function (control) {
                 control.classList.add('is-invalid');
+                control.setAttribute('aria-invalid', 'true');
             });
 
-            if (name === 'participation' && participationChoices) {
+            if (name === 'participation_type' && participationChoices) {
                 participationChoices.classList.add('choice-grid--error');
             }
 
-            return controls.length > 0 ? controls[0] : null;
+            if (controls.length > 0) {
+                return controls[0];
+            }
+
+            return name === 'sessions' ? form.querySelector('[name="session_date[]"]') : null;
         }
 
         function clearAllErrors() {
@@ -314,6 +381,7 @@
             });
             form.querySelectorAll('.is-invalid').forEach(function (control) {
                 control.classList.remove('is-invalid');
+                control.removeAttribute('aria-invalid');
             });
             if (participationChoices) {
                 participationChoices.classList.remove('choice-grid--error');
@@ -352,11 +420,11 @@
             }
 
             if (!categoryInput || categoryInput.value === '') {
-                fail('category', 'Select a category.');
+                fail('category_id', 'Select a category.');
             }
 
             if (!officeInput || officeInput.value === '') {
-                fail('office', 'Select an organizing office.');
+                fail('organizing_office_id', 'Select an organizing office.');
             }
 
             if (!descriptionInput || descriptionInput.value.trim() === '') {
@@ -367,38 +435,53 @@
                 fail('location', 'Enter an activity location.');
             }
 
-            if (!startDateInput || startDateInput.value === '') {
-                fail('start_date', 'Select a start date.');
-            }
-
-            if (!startTimeInput || startTimeInput.value === '') {
-                fail('start_time', 'Select a start time.');
-            }
-
-            if (!endTimeInput || endTimeInput.value === '') {
-                fail('end_time', 'Select an end time.');
-            } else if (startTimeInput && startTimeInput.value !== '' && endTimeInput.value <= startTimeInput.value) {
-                fail('end_time', 'End time must be later than the start time.');
-            }
-
             if (!deadlineInput || deadlineInput.value === '') {
-                fail('deadline', 'Select a registration deadline.');
+                fail('registration_deadline', 'Select a registration deadline.');
             }
 
-            var participation = radioValue('participation');
+            var sessions = sessionInputs();
+            if (sessions.length === 0) {
+                fail('sessions', 'Add at least one activity session.');
+            }
+
+            var startTimes = {};
+            sessions.forEach(function (session, index) {
+                var label = 'Session ' + (index + 1) + ' ';
+                if (!session.date || session.date.value === '') {
+                    fail('sessions', label + 'needs a date.');
+                } else if (!session.start || session.start.value === '') {
+                    fail('sessions', label + 'needs a start time.');
+                } else if (!session.end || session.end.value === '') {
+                    fail('sessions', label + 'needs an end time.');
+                } else if (session.end.value <= session.start.value) {
+                    fail('sessions', label + 'must end after it starts.');
+                }
+
+                if (session.date && session.date.value !== '' && session.start && session.start.value !== '') {
+                    var startKey = session.date.value + ' ' + session.start.value;
+                    if (startTimes[startKey]) {
+                        fail('sessions', 'Session ' + startTimes[startKey] + ' and ' + label.trim()
+                            + ' cannot have the same start time.');
+                    } else {
+                        startTimes[startKey] = index + 1;
+                    }
+                }
+            });
+
+            var participation = radioValue('participation_type');
             if (participation === '') {
-                fail('participation', 'Select a participation type.');
+                fail('participation_type', 'Select a participation type.');
             }
 
             if (participation === 'attendees' || participation === 'both') {
                 if (!attendeeCapacityInput || !isPositiveWholeNumber(attendeeCapacityInput.value)) {
-                    fail('attendees_capacity', 'Enter a whole-number attendee capacity greater than zero.');
+                    fail('attendee_capacity', 'Enter a whole-number attendee capacity greater than zero.');
                 }
             }
 
             if (participation === 'volunteers' || participation === 'both') {
                 if (!volunteerCapacityInput || !isPositiveWholeNumber(volunteerCapacityInput.value)) {
-                    fail('volunteers_capacity', 'Enter a whole-number volunteer capacity greater than zero.');
+                    fail('volunteer_capacity', 'Enter a whole-number volunteer capacity greater than zero.');
                 }
             }
 
@@ -426,16 +509,24 @@
                 return;
             }
 
+            var first = sessionInputs()[0] || null;
+            var categoryText = categoryInput && categoryInput.value !== ''
+                ? (categoryInput.options[categoryInput.selectedIndex] || {}).text || 'Not set'
+                : 'Not set';
+            var officeText = officeInput && officeInput.value !== ''
+                ? (officeInput.options[officeInput.selectedIndex] || {}).text || 'Not set'
+                : 'Not set';
+            var scheduleDate = first && first.date ? formatDate(first.date.value) : '';
+            var scheduleTime = first
+                ? [first.start ? first.start.value : '', first.end ? first.end.value : ''].filter(Boolean).join(' – ')
+                : '';
             var rows = [
                 ['Activity', titleInput && titleInput.value.trim() !== '' ? titleInput.value.trim() : 'Untitled activity'],
-                ['Category', categoryInput && categoryInput.value !== '' ? categoryInput.value : 'Not set'],
-                ['Office', officeInput && officeInput.value !== '' ? officeInput.value : 'Not set'],
-                [
-                    'Schedule',
-                    [formatDate(startDateInput ? startDateInput.value : ''), [startTimeInput ? startTimeInput.value : '', endTimeInput ? endTimeInput.value : ''].filter(Boolean).join(' – ')].filter(Boolean).join(' · ') || 'Not set'
-                ],
+                ['Category', categoryText],
+                ['Office', officeText],
+                ['First session', [scheduleDate, scheduleTime].filter(Boolean).join(' · ') || 'Not set'],
                 ['Location', locationInput && locationInput.value.trim() !== '' ? locationInput.value.trim() : 'Not set'],
-                ['Participation', participationLabel(radioValue('participation'))],
+                ['Participation', participationLabel(radioValue('participation_type'))],
                 ['Registration deadline', formatDate(deadlineInput ? deadlineInput.value : '') || 'Not set']
             ];
 
@@ -459,44 +550,24 @@
             formPreviewSummary.appendChild(list);
         }
 
-        function openDialog(dialog) {
-            if (!dialog) {
-                return;
-            }
-
-            if (typeof dialog.showModal === 'function') {
-                dialog.showModal();
-            } else {
-                dialog.setAttribute('open', '');
-            }
-        }
-
-        function closeDialog(dialog) {
-            if (!dialog) {
-                return;
-            }
-
-            if (typeof dialog.close === 'function') {
-                dialog.close();
-            } else {
-                dialog.removeAttribute('open');
-            }
-        }
-
         form.addEventListener('input', function (event) {
             if (event.target && event.target.name) {
-                clearError(event.target.name);
+                if (event.target.name.indexOf('session_') === 0) {
+                    clearError('sessions');
+                } else {
+                    clearError(event.target.name);
+                }
             }
             updatePreview();
         });
 
         form.addEventListener('change', function (event) {
-            if (event.target && event.target.name === 'participation') {
-                clearError('participation');
+            if (event.target && event.target.name === 'participation_type') {
+                clearError('participation_type');
                 syncCapacityFields();
             }
 
-            if (event.target && (event.target.name === 'attendees_capacity' || event.target.name === 'volunteers_capacity')) {
+            if (event.target && (event.target.name === 'attendee_capacity' || event.target.name === 'volunteer_capacity')) {
                 clearError(event.target.name);
             }
 
@@ -504,6 +575,10 @@
         });
 
         form.addEventListener('submit', function (event) {
+            if (form.dataset.confirmed === '1') {
+                return;
+            }
+
             event.preventDefault();
 
             if (!validateForm()) {
@@ -511,61 +586,84 @@
             }
 
             buildDialogSummary();
-            if (formPreviewDestination) {
-                formPreviewDestination.setAttribute('href', form.getAttribute('data-detail-url') || 'activities.php');
-            }
             openDialog(formDialog);
         });
 
-        if (posterInput) {
-            posterInput.addEventListener('change', function () {
-                var file = posterInput.files && posterInput.files[0] ? posterInput.files[0] : null;
-
-                if (posterName) {
-                    posterName.textContent = file ? file.name : 'No file chosen';
+        if (formPreviewSubmit) {
+            formPreviewSubmit.addEventListener('click', function () {
+                form.dataset.confirmed = '1';
+                if (typeof form.requestSubmit === 'function') {
+                    form.requestSubmit();
+                } else {
+                    form.submit();
                 }
-
-                if (!file || !file.type || file.type.indexOf('image/') !== 0) {
-                    if (previewImage) {
-                        previewImage.hidden = true;
-                        previewImage.removeAttribute('src');
-                    }
-                    if (previewPlaceholder) {
-                        previewPlaceholder.hidden = false;
-                    }
-                    return;
-                }
-
-                var reader = new FileReader();
-                reader.onload = function (loadEvent) {
-                    if (previewImage) {
-                        previewImage.src = String(loadEvent.target.result);
-                        previewImage.alt = 'Selected poster preview';
-                        previewImage.hidden = false;
-                    }
-                    if (previewPlaceholder) {
-                        previewPlaceholder.hidden = true;
-                    }
-                };
-                reader.readAsDataURL(file);
             });
         }
 
-        form.querySelectorAll('input[name="participation"]').forEach(function (radio) {
+        if (addSession) {
+            addSession.addEventListener('click', function () {
+                var rows = sessionInputs();
+                if (rows.length === 0) {
+                    return;
+                }
+
+                var clone = rows[rows.length - 1].row.cloneNode(true);
+                clone.querySelectorAll('input').forEach(function (input) {
+                    input.value = '';
+                    input.classList.remove('is-invalid');
+                    input.removeAttribute('aria-invalid');
+                });
+                sessionRows.appendChild(clone);
+                clearError('sessions');
+                renumberSessions();
+                updatePreview();
+                var inputs = clone.querySelectorAll('input');
+                if (inputs[0]) {
+                    inputs[0].focus();
+                }
+            });
+        }
+
+        if (sessionRows) {
+            sessionRows.addEventListener('click', function (event) {
+                var button = event.target.closest('[data-remove-session]');
+                if (!button) {
+                    return;
+                }
+
+                var row = button.closest('[data-session-row]');
+                var rows = sessionInputs();
+                if (rows.length <= 1) {
+                    row.querySelectorAll('input').forEach(function (input) {
+                        input.value = '';
+                    });
+                } else {
+                    row.remove();
+                }
+
+                clearError('sessions');
+                renumberSessions();
+                updatePreview();
+            });
+        }
+
+        form.querySelectorAll('input[name="participation_type"]').forEach(function (radio) {
             radio.addEventListener('change', syncCapacityFields);
         });
 
         syncCapacityFields();
+        renumberSessions();
         updatePreview();
     }
 
     /* ---------------------------------------------------------------
-       Activity detail: preview-only status actions
+       Activity detail: status actions
        --------------------------------------------------------------- */
     var actionDialog = byId('activityActionDialog');
 
     if (actionDialog) {
         var actionButtons = Array.prototype.slice.call(document.querySelectorAll('[data-activity-action]'));
+        var actionInput = byId('actionDialogAction');
         var actionTitle = byId('actionDialogTitle');
         var actionBody = byId('actionDialogBody');
         var actionActivity = byId('actionDialogActivity');
@@ -573,54 +671,38 @@
         var actionNoteWrap = byId('actionDialogNoteWrap');
         var actionNote = byId('actionDialogNote');
         var actionConfirm = byId('actionDialogConfirm');
-        var actionNotice = byId('activityActionNotice');
-        var currentAction = null;
 
         var actionCopy = {
             publish: {
                 title: 'Publish this activity?',
-                body: 'This preview shows how publishing would make the activity visible to guests in the full system. It would also move the record out of draft.'
+                body: 'Publishing makes the activity visible to guests and moves it out of draft.'
             },
             postpone: {
                 title: 'Postpone this activity?',
-                body: 'This preview shows how a postponement would be recorded. In a later workflow, the schedule would be updated and the reason kept with the activity.'
+                body: 'The activity is marked postponed and can be published again later.'
             },
             cancel: {
                 title: 'Cancel this activity?',
-                body: 'This preview shows how cancellation would be recorded. In a later workflow, the activity would stop accepting registrations and the reason would be retained.'
+                body: 'Cancellation closes the activity. The record becomes read-only and keeps its history.'
             },
             complete: {
                 title: 'Complete this activity?',
-                body: 'This preview shows how the activity would be marked complete. In a later workflow, the record would move to the completed group.'
+                body: 'Completing the activity closes the record. It becomes read-only and keeps its history.'
             }
         };
-
-        function showActionNotice(message) {
-            if (!actionNotice) {
-                return;
-            }
-
-            var text = actionNotice.querySelector('span');
-            if (text) {
-                text.textContent = message;
-            }
-            actionNotice.hidden = false;
-        }
 
         actionButtons.forEach(function (button) {
             button.addEventListener('click', function () {
                 var action = button.getAttribute('data-activity-action');
                 var copy = actionCopy[action] || {
                     title: 'Confirm action',
-                    body: 'This preview shows how this status action would be presented.'
+                    body: 'This saves the status change.'
                 };
+                var label = button.getAttribute('data-action-label') || action;
 
-                currentAction = {
-                    key: action,
-                    label: button.getAttribute('data-action-label') || action,
-                    title: button.getAttribute('data-activity-title') || 'this activity'
-                };
-
+                if (actionInput) {
+                    actionInput.value = action;
+                }
                 if (actionTitle) {
                     actionTitle.textContent = copy.title;
                 }
@@ -628,7 +710,7 @@
                     actionBody.textContent = copy.body;
                 }
                 if (actionActivity) {
-                    actionActivity.textContent = currentAction.title;
+                    actionActivity.textContent = button.getAttribute('data-activity-title') || 'this activity';
                 }
                 if (actionRef) {
                     actionRef.textContent = button.getAttribute('data-activity-ref') || '';
@@ -640,32 +722,16 @@
                     actionNote.value = '';
                 }
                 if (actionConfirm) {
-                    actionConfirm.textContent = 'Confirm ' + currentAction.label.toLowerCase() + ' preview';
+                    actionConfirm.textContent = 'Confirm ' + label.toLowerCase();
                 }
 
-                if (typeof actionDialog.showModal === 'function') {
-                    actionDialog.showModal();
-                } else {
-                    actionDialog.setAttribute('open', '');
-                }
+                openDialog(actionDialog);
             });
         });
-
-        if (actionConfirm) {
-            actionConfirm.addEventListener('click', function () {
-                if (!currentAction) {
-                    return;
-                }
-
-                closeDialog(actionDialog);
-                showActionNotice(currentAction.label + ' preview confirmed for “' + currentAction.title + '”. Nothing was saved.');
-                currentAction = null;
-            });
-        }
     }
 
     /* ---------------------------------------------------------------
-       Dialog utilities shared by all activity pages
+       Dialog utilities
        --------------------------------------------------------------- */
     document.querySelectorAll('dialog').forEach(function (dialog) {
         dialog.querySelectorAll('[data-dialog-close]').forEach(function (button) {
@@ -686,16 +752,4 @@
             }
         });
     });
-
-    function closeDialog(dialog) {
-        if (!dialog) {
-            return;
-        }
-
-        if (typeof dialog.close === 'function') {
-            dialog.close();
-        } else {
-            dialog.removeAttribute('open');
-        }
-    }
 })();

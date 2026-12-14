@@ -21,16 +21,13 @@ working incrementally, screen by screen, with plain PHP and an organized modular
 - No backend, no database, no authentication.
 - Deliverable: approved dashboard design baseline.
 
-### Phase 2 — Activity Management UI (complete preview)
-- **Implemented:** activity listing with search and filters; create and edit forms;
-  activity details; preview-only publish, postpone, cancel, and complete actions.
-- Uses fictional activity data in `includes/data/activities-data.php`.
-- Forms validate in the browser and show a local review dialog; nothing is saved,
-  uploaded, or sent to a backend.
-- The approved dashboard remains intact; Activities is now a functional navigation link.
-- Exact activity status transitions, official categories/offices, poster upload limits,
-  and schedule/timezone rules remain **Pending clarification**.
-- Remaining Coordinator screens after this phase: **Pending clarification**.
+### Phase 2 — Activity Management UI (complete)
+- Activity listing with search and filters; create and edit forms; activity details;
+  publish, postpone, cancel, and complete actions.
+- The approved Civic Ledger layout is retained. Activity pages now use live PostgreSQL
+  records through the Stage 3 service; the dashboard still uses demonstration sample data.
+- Forms validate in the browser and on the server, use CSRF, and support repeatable sessions.
+- Poster uploads and official lookup lists remain deferred.
 
 ### Stage 1 — Database foundation (complete)
 - PostgreSQL 18.6 database `tulonggis`, roles, Activity Management schema, indexes,
@@ -48,9 +45,22 @@ working incrementally, screen by screen, with plain PHP and an organized modular
 - Guests may view published activities only. Staff-account administration screens are not
   included.
 
+### Stage 3 — Activity repository/service layer (complete)
+- Repository/service layer complete: lookups, activity create/edit, sessions, status
+  transitions, history, and audit writes.
+- Verification passed; test data rolled back.
+
+### Stage 4 — Activity UI integration (complete)
+- Listing, details, create, edit, and status actions connected to the service.
+- Guests see published activities only; staff management requires CSRF and
+  `manage_activities`.
+- New activities start as drafts; status changes use the approved transition matrix.
+- Repeatable sessions, validation-error rendering, flash messages, and terminal read-only
+  behavior implemented. Poster uploads remain deferred.
+
 ### Phase 3 — Backend and Database (current)
-- Stage 3 next: activity persistence, poster upload/replacement, and audit writes.
-- Implement workflows (registration, approval, attendance, documentation, audit).
+- Next: poster upload/replacement and the remaining workflows (registration, approval,
+  attendance, documentation, audit).
 - Registration auto-closes at the deadline or when capacity is reached; no waitlist.
 - DBA capstone phases still required: 1M+ records, `EXPLAIN ANALYZE`, stored procedures,
   physical streaming replication, monitoring, failover/promotion, and recovery.
@@ -62,6 +72,8 @@ working incrementally, screen by screen, with plain PHP and an organized modular
 - Details: **Pending clarification**.
 
 ## Current Status
-Phase 2 UI is implemented as a preview-only prototype. Stage 1 database foundation and
-Stage 2 authentication are implemented and verified. Activity persistence has not been
-implemented; activity pages still use demonstration data.
+The approved Civic Ledger dashboard is implemented. Stage 1 database foundation,
+Stage 2 authentication, Stage 3 activity repository/service, and Stage 4 activity UI
+integration are complete and verified. The dashboard still uses demonstration sample data.
+Poster upload, registration/resident data, attendance, documentation, and the remaining
+backend workflows are not implemented.

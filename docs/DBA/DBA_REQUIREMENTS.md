@@ -118,7 +118,18 @@ phases.
 - Login/logout, first-login/self-service password change, configurable idle timeout,
   CSRF protection, session-ID regeneration, route guards, and role checks are complete.
 - Administrator inherits Coordinator permissions; initial-admin bootstrap is CLI-only.
-- Guest access is limited to published activities; activity content remains demonstration
-  data pending Stage 3.
-- Still deferred: staff administration UI, activity persistence, registration/resident
+- Guest access is limited to published activities; the activity pages remain demonstration
+  data until the Stage 3 repository/service layer is connected to the UI.
+- Still deferred: staff administration UI, UI integration, poster upload, registration/resident
   tables, identity documents, attendance, documentation, and the remaining DBA phases.
+
+## 15. Stage 3 Activity Repository/Service Status (2026-12-14)
+
+- Implemented `includes/activity-repository.php` and `includes/activity-service.php`.
+- Activity creation, editing, sessions, status transitions, history, and audit writes now use
+  prepared PDO statements against the Stage 1 schema.
+- Service validation, authorization, transactions/savepoints, inactive-lookup rules, and
+  terminal-state guards are implemented and verified with 71 checks; test data was rolled back.
+- No schema, trigger, or grant changes were required.
+- The activity UI is connected to the service (Stage 4); listing, details, create, edit, and
+  approved status actions persist to PostgreSQL. Poster upload remains deferred.

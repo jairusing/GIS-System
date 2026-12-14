@@ -12,10 +12,10 @@ This document describes approved workflows. Details not yet decided are marked
    reached, whichever comes first. There is no waitlist.
 5. A completed activity may receive an accomplishment summary and photos.
 
-**Phase 2 UI note (2026-12-11):** The Activity Management prototype demonstrates listing,
-create, edit, details, and the Publish/Postpone/Cancel/Complete actions. These actions are
-preview-only: they open a confirmation dialog and explicitly state that nothing is saved.
-The canonical status labels and exact transition rules remain pending clarification.
+**Stage 4 UI note (2026-12-14):** Activity listing, create, edit, details, and the
+Publish/Postpone/Cancel/Complete actions are connected to the Stage 3 service and persist to
+PostgreSQL. New activities start as drafts. Cancelled and completed activities are read-only.
+The canonical status labels and transition rules are enforced.
 
 ## 2. Resident Registration (Guest, no account)
 1. Guest browses published activities.

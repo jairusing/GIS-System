@@ -26,11 +26,11 @@ This document records approved requirements derived from project planning contex
   capacity is reached, whichever comes first.
 - FR-B7: There shall be no waitlist in the initial prototype.
 
-**Phase 2 implementation note (2026-12-11):** The Activity Management UI implements the
-listing, create, edit, details, and Publish/Postpone/Cancel/Complete action surfaces as a
-preview-only prototype. Search, filtering, validation, and confirmations operate locally;
-no activity is saved, uploaded, or sent to a backend. The canonical status labels and
-transition matrix remain pending clarification.
+**Stage 4 implementation note (2026-12-14):** The Activity Management UI is connected to
+the Stage 3 service. Listing, create, edit, details, and Publish/Postpone/Cancel/Complete
+actions persist to PostgreSQL. Search and filtering use live records; validation runs in the
+browser and on the server. Guests see published activities only. Poster uploads remain
+unavailable. The canonical status labels and transition matrix are enforced.
 
 ### 1.3 Resident Registration (Guest)
 - FR-C1: Residents shall register through a short form without logging in.

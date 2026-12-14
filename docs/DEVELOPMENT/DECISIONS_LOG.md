@@ -4,6 +4,55 @@ Approved decisions, newest at the top.
 
 ---
 
+## 2026-12-14 - Stage 4 activity UI integration
+| # | Decision | Status |
+|---|---|---|
+| D-63 | Connect the approved Activity Management UI directly to `ActivityService`/`ActivityRepository`; do not duplicate validation, transitions, or audit logic in pages | Confirmed |
+| D-64 | New activities created from the UI start as drafts; status changes happen only through the approved transition actions | Confirmed |
+| D-65 | Keep the generated `ACT-YYYY-NNNN` reference as the visible record number while internal links use `activity_id` | Confirmed |
+| D-66 | Preserve the approved Civic Ledger layout and runtime behavior while replacing demonstration activity data with live records | Confirmed |
+| D-67 | Defer poster uploads; show poster availability as unavailable in Stage 4 | Confirmed |
+
+### Implementation notes
+- Added `ActivityService::listActivities()` and repository list/read support for categories,
+  offices, creators, latest status notes, and first-session data.
+- Added `activity_view()` presentation mapping and `includes/activity-ui.php` form/session
+  normalization. The service remains the only owner of activity business rules.
+- Create/edit forms now require CSRF, a signed-in actor with `manage_activities`, and service
+  validation. Details status actions call `changeStatus()`; terminal records stay read-only.
+- Repeatable sessions are supported in the form; the service still enforces at least one valid
+  chronological session.
+- Removed `includes/data/activities-data.php`; the dashboard continues to use its separate
+  demonstration sample data.
+- `scripts/verify_stage4.php` passed 22 checks and rolled back all fixtures.
+
+---
+
+
+## 2026-12-14 - Stage 3 activity repository and service layer
+| # | Decision | Status |
+|---|---|---|
+| D-56 | Implement Stage 3 as a PDO repository plus service layer only; do not reconnect the UI or start Stage 4 | Superseded by D-63 |
+| D-57 | Keep validation, authorization, transactions, session synchronization, status transitions, and audit writes in the service; keep SQL in the repository | Confirmed |
+| D-58 | Allow creation to start as draft or published; require dedicated status-transition operations for later changes | Confirmed |
+| D-59 | Enforce the approved status matrix in the service as well as PostgreSQL; treat cancelled/completed as read-only | Confirmed |
+| D-60 | Reject inactive categories/offices only when newly selected; allow unchanged legacy inactive references | Confirmed |
+| D-61 | Record `activity.created`, `activity.updated`, and `activity.status_changed` audit events with actor and activity details | Confirmed |
+| D-62 | Normalize date-only registration deadlines to 23:59:59 Asia/Manila | Provisional |
+
+### Implementation notes
+- Added `includes/activity-repository.php` and `includes/activity-service.php`; no schema,
+  trigger, or grant changes were required.
+- Added `auth_user_can()` so services can authorize an explicit actor; existing `auth_can()`
+  delegates to it.
+- Create, update, and status operations own their transaction or use a savepoint when an
+  outer transaction is already active.
+- The UI still uses demonstration data and preview-only actions. No poster upload,
+  registration/resident data, identity documents, attendance, or staff CRUD was added.
+- Verification passed 71 checks and committed no Stage 3 records.
+
+---
+
 ## 2026-12-13 - Stage 2 authentication and authorization
 | # | Decision | Status |
 |---|---|---|
@@ -102,7 +151,7 @@ Approved decisions, newest at the top.
 | D-30 | Phase 2 scope for this pass is Activity Management UI: listing, create, details, edit, and status-action surfaces | Confirmed |
 | D-31 | Activities becomes a functional navigation link; the other seven out-of-scope navigation items remain placeholders | Confirmed |
 | D-32 | The approved Civic Ledger dashboard remains the visual baseline; activity screens extend it with shared tokens and components | Confirmed |
-| D-33 | Activity forms and status actions are preview-only; no activity, poster, or status change is persisted in this phase | Confirmed |
+| D-33 | Activity forms and status actions are preview-only; no activity, poster, or status change is persisted in this phase | Superseded by D-63 |
 | D-34 | Demonstration status labels are Draft, Published, Postponed, Cancelled, and Completed; exact transitions remain pending clarification | Provisional |
 | D-35 | Category, office, poster, search/filter, and schedule/timezone details shown in the UI are demonstration behavior pending clarification | Provisional |
 
