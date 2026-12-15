@@ -20,5 +20,11 @@ return [
         'activity-details.php',
         'activity-create.php',
         'activity-edit.php',
+        'registrations.php',
+        'attendance.php',
+        'reports.php',
+        'residents.php',
+        'audit-logs.php',
+        'password-change.php',
     ],
 ];

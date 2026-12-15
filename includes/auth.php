@@ -3,6 +3,10 @@ declare(strict_types=1);
 
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'db.php';
 
+if (!defined('TULONGGIS_PRIVACY_NOTICE_VERSION')) {
+    define('TULONGGIS_PRIVACY_NOTICE_VERSION', '1.0');
+}
+
 function auth_config(?string $key = null): mixed
 {
     static $config = null;
@@ -181,7 +185,7 @@ function auth_user_can(array $user, string $permission): bool
     $role = (string) ($user['role'] ?? '');
 
     return match ($permission) {
-        'manage_activities', 'manage_registrations', 'manage_attendance', 'manage_documentation' => in_array($role, ['administrator', 'coordinator'], true),
+        'manage_activities', 'manage_registrations', 'manage_attendance', 'manage_documentation', 'view_reports', 'manage_residents' => in_array($role, ['administrator', 'coordinator'], true),
         'manage_staff', 'view_audit_log', 'manage_settings' => $role === 'administrator',
         default => false,
     };
@@ -345,6 +349,89 @@ function auth_require_login(?string $next = null): array
     return $user;
 }
 
+/**
+ * Server-side login rate limiter (IP + username, 5 failed attempts / 60s).
+ */
+function auth_throttle_path(string $key): string
+{
+    $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'tulonggis_auth_throttle';
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0700, true);
+    }
+
+    return $dir . DIRECTORY_SEPARATOR . hash('sha256', $key) . '.json';
+}
+
+function auth_throttle_keys(string $username): array
+{
+    $ip = trim((string) ($_SERVER['REMOTE_ADDR'] ?? 'cli'));
+    $normUser = strtolower(trim($username));
+
+    return [
+        'ip:' . $ip,
+        'ip_user:' . $ip . '|' . $normUser,
+    ];
+}
+
+function auth_throttle_is_limited(string $username): bool
+{
+    $now = time();
+    foreach (auth_throttle_keys($username) as $key) {
+        $path = auth_throttle_path($key);
+        if (!is_file($path)) {
+            continue;
+        }
+        $raw = @file_get_contents($path);
+        $data = is_string($raw) ? json_decode($raw, true) : null;
+        if (!is_array($data)) {
+            continue;
+        }
+        $blockedUntil = (int) ($data['blocked_until'] ?? 0);
+        if ($blockedUntil > $now) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+function auth_throttle_record(string $username, bool $success): void
+{
+    $now = time();
+    $window = 60;
+    $maxAttempts = 5;
+
+    foreach (auth_throttle_keys($username) as $key) {
+        $path = auth_throttle_path($key);
+        if ($success) {
+            @unlink($path);
+            continue;
+        }
+
+        $fp = @fopen($path, 'c+');
+        if ($fp === false) {
+            continue;
+        }
+        if (flock($fp, LOCK_EX)) {
+            $raw = stream_get_contents($fp);
+            $data = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+            if (!is_array($data) || ($now - (int) ($data['window_start'] ?? 0)) > $window) {
+                $data = ['count' => 0, 'window_start' => $now, 'blocked_until' => 0];
+            }
+            $data['count'] = (int) $data['count'] + 1;
+            if ($data['count'] >= $maxAttempts) {
+                $data['blocked_until'] = $now + $window;
+            }
+            ftruncate($fp, 0);
+            rewind($fp);
+            fwrite($fp, json_encode($data));
+            fflush($fp);
+            flock($fp, LOCK_UN);
+        }
+        fclose($fp);
+    }
+}
+
 function auth_require_staff(?string $next = null): array
 {
     $user = auth_require_login($next);
@@ -403,6 +490,7 @@ function auth_login(string $username, string $password): array
         return ['ok' => false, 'message' => 'This account is inactive. Contact an administrator.'];
     }
 
+    unset($_SESSION['resident_account_id'], $_SESSION['resident_last_activity']);
     session_regenerate_id(true);
     $_SESSION['auth_user_id'] = (int) $row['user_id'];
     $_SESSION['auth_last_activity'] = time();
@@ -410,11 +498,7 @@ function auth_login(string $username, string $password): array
     unset($_SESSION['csrf_token']);
 
     try {
-        $update = db()->prepare(
-            'UPDATE staff_users
-             SET last_login_at = now(), updated_at = now()
-             WHERE user_id = :user_id'
-        );
+        $update = db()->prepare('CALL public.sp_record_staff_login(:user_id)');
         $update->execute(['user_id' => (int) $row['user_id']]);
     } catch (Throwable $exception) {
         error_log('TulongGIS login timestamp update failed: ' . $exception->getMessage());
@@ -498,17 +582,10 @@ function auth_change_password(string $currentPassword, string $newPassword, stri
     }
 
     try {
-        $update = db()->prepare(
-            'UPDATE staff_users
-             SET password_hash = :password_hash,
-                 must_change_password = FALSE,
-                 password_changed_at = now(),
-                 updated_at = now()
-             WHERE user_id = :user_id'
-        );
+        $update = db()->prepare('CALL public.sp_change_staff_password(:user_id, :password_hash)');
         $update->execute([
-            'password_hash' => password_hash($newPassword, PASSWORD_DEFAULT),
             'user_id' => $user['user_id'],
+            'password_hash' => password_hash($newPassword, PASSWORD_DEFAULT),
         ]);
     } catch (Throwable $exception) {
         error_log('TulongGIS password update failed: ' . $exception->getMessage());
@@ -539,8 +616,7 @@ function auth_audit(string $action, ?int $actorUserId, string $actorUsername, ar
 
     try {
         $statement = db()->prepare(
-            'INSERT INTO audit_logs (actor_user_id, actor_username, action, entity_type, entity_id, details)
-             VALUES (:actor_user_id, :actor_username, :action, :entity_type, :entity_id, CAST(:details AS jsonb))'
+            'CALL public.sp_write_audit_log(:actor_user_id, :actor_username, :action, :entity_type, :entity_id, CAST(:details AS jsonb))'
         );
         $statement->bindValue(':actor_user_id', $actorUserId, $actorUserId === null ? PDO::PARAM_NULL : PDO::PARAM_INT);
         $statement->bindValue(':actor_username', $actorUsername, PDO::PARAM_STR);

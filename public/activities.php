@@ -6,11 +6,12 @@ declare(strict_types=1);
  * Reads activities from the Stage 3 service. Guests see published activities only.
  */
 
-require __DIR__ . '/../includes/auth.php';
+require __DIR__ . '/../includes/resident-auth.php';
 require __DIR__ . '/../includes/helpers.php';
 require __DIR__ . '/../includes/activity-service.php';
 
 $authUser = auth_user();
+$residentUser = $authUser === null ? resident_user() : null;
 
 if ($authUser !== null && $authUser['must_change_password']) {
     auth_redirect('password-change.php');
@@ -19,10 +20,44 @@ if ($authUser !== null && $authUser['must_change_password']) {
 $isStaff = $authUser !== null;
 $canManage = $authUser !== null && auth_user_can($authUser, 'manage_activities');
 $service = new ActivityService(db());
-$activities = array_map(
-    static fn (array $activity): array => activity_view($activity),
-    $service->listActivities(!$isStaff)
-);
+
+$filterSearch = $isStaff ? trim((string) ($_GET['search'] ?? '')) : '';
+$filterStatus = $isStaff ? trim((string) ($_GET['status'] ?? '')) : '';
+$filterCategory = $isStaff ? trim((string) ($_GET['category'] ?? '')) : '';
+$perPage = 25;
+$page = max(1, (int) ($_GET['page'] ?? 1));
+
+if ($isStaff) {
+    $summary = $service->activitySummaryCounts();
+    $totalCount = $service->countActivities(
+        false,
+        $filterSearch !== '' ? $filterSearch : null,
+        $filterStatus !== '' ? $filterStatus : null,
+        $filterCategory !== '' ? $filterCategory : null
+    );
+    $totalPages = max(1, (int) ceil($totalCount / $perPage));
+    $page = min($page, $totalPages);
+    $offset = ($page - 1) * $perPage;
+    $activities = array_map(
+        static fn (array $activity): array => activity_view($activity),
+        $service->listActivitiesPage(
+            false,
+            $filterSearch !== '' ? $filterSearch : null,
+            $filterStatus !== '' ? $filterStatus : null,
+            $filterCategory !== '' ? $filterCategory : null,
+            $perPage,
+            $offset
+        )
+    );
+} else {
+    $activities = array_map(
+        static fn (array $activity): array => activity_view($activity),
+        $service->listActivities(true)
+    );
+    $summary = activity_summary($activities);
+    $totalCount = count($activities);
+    $totalPages = 1;
+}
 
 $pageTitle = 'Activities';
 $pageDescription = $isStaff
@@ -36,8 +71,8 @@ $topbarSubtitle = $isStaff
 $pageStyles = ['assets/css/activities.css'];
 $pageScripts = ['assets/js/activities.js'];
 $dataModeLabel = 'Live records';
+$topbarAsParagraph = true;
 
-$summary = activity_summary($activities);
 $categoryOptions = $service->categories();
 $statuses = [
     'draft' => 'Draft',
@@ -61,10 +96,10 @@ require __DIR__ . '/../includes/head.php';
                 <span><strong>Live records.</strong> Activities are stored in TulongGIS. <?= $isStaff ? 'Staff can review every status; status changes are recorded in the activity history.' : 'Only published activities are shown to guests.' ?></span>
             </div>
 
-            <header class="page-intro">
+            <div class="page-intro">
                 <div class="page-intro-copy">
                     <p class="eyebrow"><?= $isStaff ? 'Activity ledger' : 'Public schedule' ?></p>
-                    <h2 class="page-title">Community activities</h2>
+                    <h1 class="page-title">Community activities</h1>
                     <p class="page-copy"><?= $isStaff ? 'Review the full activity record, narrow the list, and open any entry to manage its details.' : 'Browse published activities and open an entry to view its schedule, location, and participation details.' ?></p>
                 </div>
                 <?php if ($canManage): ?>
@@ -72,13 +107,18 @@ require __DIR__ . '/../includes/head.php';
                         <i class="bi bi-plus-lg" aria-hidden="true"></i>
                         <span>Create activity</span>
                     </a>
+                <?php elseif ($residentUser !== null): ?>
+                    <a class="btn btn--quiet" href="my-registrations.php">
+                        <i class="bi bi-person-lines-fill" aria-hidden="true"></i>
+                        <span>My registrations</span>
+                    </a>
                 <?php elseif ($authUser === null): ?>
                     <a class="btn btn--quiet" href="login.php">
                         <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i>
-                        <span>Staff sign in</span>
+                        <span>Sign in</span>
                     </a>
                 <?php endif; ?>
-            </header>
+            </div>
 
             <?php if ($isStaff): ?>
                 <section class="activity-summary" aria-label="Activity summary">
@@ -108,42 +148,48 @@ require __DIR__ . '/../includes/head.php';
             <section class="ledger-section" aria-labelledby="activity-ledger-title">
                 <div class="section-head">
                     <h2 class="section-title" id="activity-ledger-title">All activities</h2>
-                    <p class="section-note"><span id="activityResultCount"><?= count($activities) ?></span> of <?= count($activities) ?> records</p>
+                    <p class="section-note"><span id="activityResultCount"><?= count($activities) ?></span> of <?= number_format($totalCount) ?> records<?= $isStaff ? ' (Page ' . $page . ' of ' . $totalPages . ')' : '' ?></p>
                 </div>
 
-                <form class="activity-filters" id="activityFilters" role="search" aria-label="Filter activities">
+                <form class="activity-filters" id="activityFilters" method="get" action="activities.php" role="search" aria-label="Filter activities"<?= $isStaff ? ' data-server-filters="1"' : '' ?>>
                     <div class="filter-field filter-field--search">
                         <label class="field-label" for="activitySearch">Search</label>
                         <div class="field-control field-control--search">
                             <i class="bi bi-search" aria-hidden="true"></i>
-                            <input class="form-input" type="search" id="activitySearch"
+                            <input class="form-input" type="search" id="activitySearch" name="search"
+                                   value="<?= e($filterSearch) ?>"
                                    placeholder="Title, office, category, or location" autocomplete="off">
                         </div>
                     </div>
                     <?php if ($isStaff): ?>
                         <div class="filter-field">
                             <label class="field-label" for="statusFilter">Status</label>
-                            <select class="form-select" id="statusFilter">
+                            <select class="form-select" id="statusFilter" name="status">
                                 <option value="">All statuses</option>
                                 <?php foreach ($statuses as $value => $label): ?>
-                                    <option value="<?= e($value) ?>"><?= e($label) ?></option>
+                                    <option value="<?= e($value) ?>"<?= $filterStatus === $value ? ' selected' : '' ?>><?= e($label) ?></option>
                                 <?php endforeach; ?>
                             </select>
                         </div>
                     <?php endif; ?>
                     <div class="filter-field">
                         <label class="field-label" for="categoryFilter">Category</label>
-                        <select class="form-select" id="categoryFilter">
+                        <select class="form-select" id="categoryFilter" name="category">
                             <option value="">All categories</option>
                             <?php foreach ($categoryOptions as $category): ?>
-                                <option value="<?= e((string) $category['name']) ?>"><?= e((string) $category['name']) ?></option>
+                                <option value="<?= e((string) $category['name']) ?>"<?= $filterCategory === (string) $category['name'] ? ' selected' : '' ?>><?= e((string) $category['name']) ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
-                    <button class="btn btn--quiet filter-reset" type="reset" id="filterReset">
-                        <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
-                        <span>Reset</span>
-                    </button>
+                    <?php if ($isStaff): ?>
+                        <button class="btn btn--primary" type="submit">Apply</button>
+                        <a class="btn btn--quiet" href="activities.php">Reset</a>
+                    <?php else: ?>
+                        <button class="btn btn--quiet filter-reset" type="reset" id="filterReset">
+                            <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
+                            <span>Reset</span>
+                        </button>
+                    <?php endif; ?>
                 </form>
 
                 <div class="activity-ledger" id="activityLedger">
@@ -165,9 +211,10 @@ require __DIR__ . '/../includes/head.php';
                                  data-status="<?= e($status) ?>"
                                  data-category="<?= e((string) $activity['category']) ?>"
                                  data-search="<?= e($searchBlob) ?>">
-                            <div class="ledger-date" aria-hidden="true">
-                                <span class="ledger-day"><?= e($dateParts['day']) ?></span>
-                                <span class="ledger-month"><?= e($dateParts['month']) ?></span>
+                            <div class="ledger-date">
+                                <span class="visually-hidden"><?= e(activity_date_label((string) $activity['start_date'])) ?></span>
+                                <span class="ledger-day" aria-hidden="true"><?= e($dateParts['day']) ?></span>
+                                <span class="ledger-month" aria-hidden="true"><?= e($dateParts['month']) ?></span>
                             </div>
 
                             <div class="ledger-main">
@@ -236,13 +283,38 @@ require __DIR__ . '/../includes/head.php';
                         <p><?= $activities === []
                             ? ($isStaff ? 'Create the first activity to start the ledger.' : 'Published activities will appear here.')
                             : ($isStaff ? 'Try a different search term, status, or category.' : 'Try a different search term or category.') ?></p>
-                        <button class="btn btn--quiet" type="button" id="emptyReset"<?= $activities === [] ? ' hidden' : '' ?>>Clear filters</button>
+                        <?php if ($isStaff): ?>
+                            <a class="btn btn--quiet" href="activities.php"<?= ($filterSearch === '' && $filterStatus === '' && $filterCategory === '') ? ' hidden' : '' ?>>Clear filters</a>
+                        <?php else: ?>
+                            <button class="btn btn--quiet" type="button" id="emptyReset"<?= $activities === [] ? ' hidden' : '' ?>>Clear filters</button>
+                        <?php endif; ?>
                     </div>
                 </div>
+
+                <?php if ($isStaff && $totalPages > 1): ?>
+                    <?php
+                    $actBaseQuery = array_filter([
+                        'search' => $filterSearch,
+                        'status' => $filterStatus,
+                        'category' => $filterCategory,
+                    ], static fn (string $v): bool => $v !== '');
+                    ?>
+                    <nav style="display:flex; align-items:center; justify-content:space-between; margin-top:1.25rem; gap:1rem;" aria-label="Activity pagination">
+                        <span class="section-note">Page <?= $page ?> of <?= $totalPages ?></span>
+                        <div style="display:flex; gap:0.5rem;">
+                            <?php if ($page > 1): ?>
+                                <a class="btn btn--quiet" href="activities.php?<?= e(http_build_query($actBaseQuery + ['page' => $page - 1])) ?>">Previous</a>
+                            <?php endif; ?>
+                            <?php if ($page < $totalPages): ?>
+                                <a class="btn btn--quiet" href="activities.php?<?= e(http_build_query($actBaseQuery + ['page' => $page + 1])) ?>">Next</a>
+                            <?php endif; ?>
+                        </div>
+                    </nav>
+                <?php endif; ?>
             </section>
 
             <p class="footnote"><?= $isStaff
-                ? 'Search and filters work on the loaded records. Open an activity to edit it or change its status.'
+                ? 'Search and filters query all stored activities on the server. Open an activity to edit it or change its status.'
                 : 'Only published activities are shown. Search and filters work on this page.' ?></p>
         </main>
     </div>

@@ -9,7 +9,7 @@ if (!function_exists('e')) {
 }
 
 $pageTitle = $pageTitle ?? 'Coordinator Dashboard';
-$pageDescription = $pageDescription ?? 'TulongGIS Coordinator Dashboard — demonstration interface for Barangay Balele.';
+$pageDescription = $pageDescription ?? 'TulongGIS — Barangay Balele community activity and registration management.';
 $pageStyles = (array) ($pageStyles ?? []);
 $bodyClass = trim((string) ($bodyClass ?? ''));
 ?>
@@ -28,10 +28,11 @@ $bodyClass = trim((string) ($bodyClass ?? ''));
 
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-    <link href="assets/css/dashboard.css" rel="stylesheet">
+    <link href="assets/css/dashboard.css?v=20261215q" rel="stylesheet">
     <?php foreach ($pageStyles as $stylesheet): ?>
-        <link href="<?= e((string) $stylesheet) ?>" rel="stylesheet">
+        <link href="<?= e((string) $stylesheet) ?>?v=20261215q" rel="stylesheet">
     <?php endforeach; ?>
 </head>
 <body<?= $bodyClass !== '' ? ' class="' . e($bodyClass) . '"' : '' ?>>
+<a class="visually-hidden-focusable skip-link" href="#main">Skip to main content</a>
 <?php require __DIR__ . '/masthead.php'; ?>

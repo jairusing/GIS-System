@@ -1,7 +1,27 @@
 # TulongGIS — DBA Testing Log
 
-> Status: **Stage 1 verified (2026-12-12); read-only DBA audit recorded (2026-12-13).**
-> Replication/failover and later DBA phases are pending.
+> Status: **Stage 1 verified (2026-12-12); DBA Phase 2 1M+ dataset & `EXPLAIN ANALYZE` verified (2026-12-14).**
+> Replication/failover phase is pending.
+
+## 2026-12-14 — DBA Phase 2: 1,000,000+ dataset & `EXPLAIN (ANALYZE, BUFFERS)` verification
+
+- Executed `database/09_generate_dba_dataset.sql` in batched commits with all triggers and
+  constraints enabled (~33 minutes for 1,000,000 registrations + 1,000,000 automatic
+  `registration_status_history` rows + 25,000 residents + 2,000 activities).
+- `php scripts/verify_dba_dataset.php` passed **9/9 checks**: `1,000,003` registrations
+  (`600,002` approved, `220,000` pending, `110,001` rejected, `70,000` cancelled),
+  `25,003` residents, `2,001` activities, `1,000,006` registration history rows, `0`
+  duplicate active registrations, `0` capacity overruns, `ACT-2026-0001` preserved,
+  `tulonggis_app` least-privilege intact, database size `558 MB`.
+- Captured `EXPLAIN (ANALYZE, BUFFERS)` before (`docs/DBA/baseline_explain.txt`) and after
+  `database/10_dba_indexes_and_optimization.sql` (`docs/DBA/optimized_explain.txt`):
+  - `Q1` (reference lookup): `574.814 ms` (`Parallel Seq Scan`, 21,589 buffers) →
+    `0.094 ms` (`Index Scan` on `idx_registrations_reference_upper`, 10 buffers).
+  - `Q2` (pending queue top 50): `4.870 ms` (`Incremental Sort`) → `0.779 ms` (`Index Scan`
+    on `idx_registrations_pending_created`).
+  - `Q4` (`fn_activity_registration_counts` single): `0.478 ms`; `Q5` (resident history):
+    `0.831 ms`.
+  - Full report: `docs/DBA/DBA_PHASE2_BENCHMARK_REPORT.md`.
 
 ## 2026-12-13 — Read-only DBA workstream audit and baseline capture
 

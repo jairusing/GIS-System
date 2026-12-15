@@ -7,7 +7,7 @@ $mastheadBarangay = (string) ($mastheadUser['barangay'] ?? $mastheadStaff['baran
 $mastheadBrandHref = $mastheadUser !== null ? 'index.php' : 'activities.php';
 $mastheadToday = date('l, j F Y');
 $showSidebarToggle = $showSidebarToggle ?? true;
-$dataModeLabel = $dataModeLabel ?? 'Demonstration data';
+$dataModeLabel = $dataModeLabel ?? 'Live records';
 ?>
 <header class="app-masthead">
     <div class="masthead-left">

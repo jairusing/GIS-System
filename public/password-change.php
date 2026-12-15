@@ -36,6 +36,7 @@ $topbarSubtitle = $mustChange
     ? 'Your account requires a new password before you can continue to the staff workspace.'
     : 'Update the password for your individual staff account.';
 $pageStyles = ['assets/css/auth.css'];
+$dataModeLabel = 'Live records';
 
 require __DIR__ . '/../includes/head.php';
 ?>

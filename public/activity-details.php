@@ -6,7 +6,7 @@ declare(strict_types=1);
  * Reads from the Stage 3 service and saves approved status transitions.
  */
 
-require __DIR__ . '/../includes/auth.php';
+require __DIR__ . '/../includes/resident-auth.php';
 require __DIR__ . '/../includes/helpers.php';
 require __DIR__ . '/../includes/activity-service.php';
 
@@ -186,6 +186,18 @@ require __DIR__ . '/../includes/head.php';
                     <p class="detail-summary"><?= e((string) $activity['summary']) ?></p>
                 </div>
                 <div class="detail-hero-actions">
+                    <?php if (!$isStaff && $status === 'published' && !empty($activity['is_registration_open'])): ?>
+                        <a class="btn btn--primary" href="register.php?id=<?= (int) $activity['activity_id'] ?>">
+                            <i class="bi bi-person-plus" aria-hidden="true"></i>
+                            <span>Register now</span>
+                        </a>
+                    <?php endif; ?>
+                    <?php if ($canManage): ?>
+                        <a class="btn btn--quiet" href="registrations.php?activity_id=<?= (int) $activity['activity_id'] ?>">
+                            <i class="bi bi-person-lines-fill" aria-hidden="true"></i>
+                            <span>Registrations</span>
+                        </a>
+                    <?php endif; ?>
                     <?php if ($canManage && !$isTerminal): ?>
                         <a class="btn btn--quiet" href="activity-edit.php?id=<?= (int) $activity['activity_id'] ?>">
                             <i class="bi bi-pencil-square" aria-hidden="true"></i>

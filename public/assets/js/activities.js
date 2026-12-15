@@ -85,7 +85,7 @@
        --------------------------------------------------------------- */
     var filterForm = byId('activityFilters');
 
-    if (filterForm) {
+    if (filterForm && filterForm.getAttribute('data-server-filters') !== '1') {
         var searchInput = byId('activitySearch');
         var statusSelect = byId('statusFilter');
         var categorySelect = byId('categoryFilter');

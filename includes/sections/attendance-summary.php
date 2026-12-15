@@ -1,50 +1,49 @@
 <?php
 declare(strict_types=1);
 
-$stats = $data['stats'];
-$chart = $data['attendance_chart'];
-$chartJson = json_encode(
-    $chart,
-    JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR
-);
+$isDbError = isset($summaryError) ? (bool) $summaryError : !empty($dbError);
+$stats = $dashboardSummary ?? [];
+$present = (int) ($stats['present_count'] ?? 0);
+$absent = (int) ($stats['absent_count'] ?? 0);
+$attendanceTotal = $present + $absent;
+$attendanceRate = $attendanceTotal > 0 ? ($present / $attendanceTotal) * 100 : 0.0;
 ?>
-<section class="dashboard-cell cell--7 section" aria-labelledby="attendance-heading">
-    <header class="section-head">
+<section class="dashboard-cell cell--5 section" aria-labelledby="attendance-heading">
+    <div class="section-head">
         <h2 class="section-title" id="attendance-heading">Attendance summary</h2>
-        <span class="section-note">Last 6 activities</span>
-    </header>
-
-    <div class="chart-body">
-        <div class="chart-summary">
-            <div class="chart-stat">
-                <span class="chart-stat-label">Attendance rate</span>
-                <span class="chart-stat-value"><?= e(number_format((float) $stats['attendance_rate'], 1)) ?>%</span>
-            </div>
-            <div class="chart-stat">
-                <span class="chart-stat-label">Present</span>
-                <span class="chart-stat-value"><?= e(number_format((int) $stats['attendance_present'])) ?></span>
-            </div>
-            <div class="chart-stat">
-                <span class="chart-stat-label">Absent</span>
-                <span class="chart-stat-value"><?= e(number_format((int) $stats['attendance_absent'])) ?></span>
-            </div>
-
-            <div class="chart-legend" aria-hidden="true">
-                <span class="legend-item"><span class="legend-swatch legend-swatch--present"></span>Present</span>
-                <span class="legend-item"><span class="legend-swatch legend-swatch--absent"></span>Absent</span>
-            </div>
-        </div>
-
-        <div class="chart-wrap">
-            <canvas id="attendanceChart" role="img"
-                    aria-label="Demonstration attendance by activity: Present versus Absent. Data is fictional."></canvas>
-        </div>
-
-        <p class="chart-note">
-            Demonstration grouping by activity. The reporting period and chart grouping are
-            illustrative only and remain pending as a system requirement.
-        </p>
+        <span class="section-note">Live attendance totals</span>
     </div>
 
-    <script id="attendance-data" type="application/json"><?= $chartJson ?></script>
+    <?php if ($isDbError): ?>
+        <p class="footnote">Attendance summary unavailable right now.</p>
+    <?php else: ?>
+        <div class="chart-body">
+            <div class="chart-summary">
+                <div class="chart-stat">
+                    <span class="chart-stat-label">Attendance rate</span>
+                    <span class="chart-stat-value<?= $attendanceTotal === 0 ? ' chart-stat-value--muted' : '' ?>"><?= $attendanceTotal > 0 ? e(number_format($attendanceRate, 1)) . '%' : '—' ?></span>
+                </div>
+                <div class="chart-stat">
+                    <span class="chart-stat-label">Present</span>
+                    <span class="chart-stat-value"><?= e(number_format($present)) ?></span>
+                </div>
+                <div class="chart-stat">
+                    <span class="chart-stat-label">Absent</span>
+                    <span class="chart-stat-value"><?= e(number_format($absent)) ?></span>
+                </div>
+            </div>
+
+            <?php if ($attendanceTotal === 0): ?>
+                <div class="empty-state">
+                    <span class="empty-mark" aria-hidden="true"><i class="bi bi-clipboard2-check"></i></span>
+                    <h3>No attendance records yet</h3>
+                    <p>Attendance counts will update here once session attendance is recorded.</p>
+                </div>
+            <?php endif; ?>
+
+            <p class="footnote">
+                Totals across recorded activity sessions. <a href="attendance.php">Open Attendance</a> or <a href="reports.php?report=attendance">Attendance Reports</a>.
+            </p>
+        </div>
+    <?php endif; ?>
 </section>

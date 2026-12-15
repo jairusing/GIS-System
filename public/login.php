@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-require __DIR__ . '/../includes/auth.php';
+require __DIR__ . '/../includes/resident-auth.php';
 
 auth_start_session();
 
@@ -16,6 +16,10 @@ if ($currentUser !== null) {
     auth_redirect($next);
 }
 
+if (resident_user() !== null) {
+    auth_redirect('my-registrations.php');
+}
+
 $errors = [];
 $notices = [];
 $username = '';
@@ -24,16 +28,22 @@ if (isset($_GET['logged_out'])) {
     $notices[] = 'You have been signed out.';
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     $username = trim((string) ($_POST['username'] ?? ''));
+    $password = (string) ($_POST['password'] ?? '');
 
     if (!auth_verify_csrf(isset($_POST['csrf_token']) ? (string) $_POST['csrf_token'] : null)) {
         $errors[] = 'Your sign-in form expired. Please try again.';
+    } elseif ($username === '' || $password === '') {
+        $errors[] = 'Enter your username and password.';
+    } elseif (auth_throttle_is_limited($username)) {
+        $errors[] = 'Too many failed sign-in attempts. Please wait a minute and try again.';
     } else {
-        $result = auth_login($username, (string) ($_POST['password'] ?? ''));
+        $staffResult = auth_login($username, $password);
 
-        if ($result['ok']) {
-            $user = $result['user'] ?? null;
+        if ($staffResult['ok']) {
+            auth_throttle_record($username, true);
+            $user = $staffResult['user'] ?? null;
 
             if (is_array($user) && $user['must_change_password']) {
                 auth_redirect('password-change.php');
@@ -42,39 +52,56 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             auth_redirect($next);
         }
 
-        $errors[] = $result['message'];
+        $residentResult = resident_login($username, $password);
+
+        if ($residentResult['ok']) {
+            auth_throttle_record($username, true);
+            auth_redirect('my-registrations.php');
+        }
+
+        // Single generic message prevents account-type or inactive-account enumeration.
+        if (
+            str_contains((string) ($staffResult['message'] ?? ''), 'temporarily unavailable')
+            || str_contains((string) ($residentResult['message'] ?? ''), 'temporarily unavailable')
+        ) {
+            $errors[] = 'Sign in is temporarily unavailable. Please try again.';
+        } else {
+            auth_throttle_record($username, false);
+            $errors[] = 'The username or password is incorrect.';
+        }
     }
 }
 
 $flashes = auth_take_flashes();
 
-$pageTitle = 'Staff sign in';
-$pageDescription = 'Sign in to the TulongGIS staff workspace for Barangay Balele.';
+$pageTitle = 'Sign in';
+$pageDescription = 'Sign in to TulongGIS for Barangay Balele community activities and records.';
 $pageStyles = ['assets/css/auth.css'];
 $bodyClass = 'auth-page';
 $showSidebarToggle = false;
 $minimalShell = true;
+$dataModeLabel = 'Live records';
 
 require __DIR__ . '/../includes/head.php';
 ?>
 <main class="auth-shell" id="main">
     <section class="auth-intro" aria-labelledby="auth-intro-title">
-        <p class="eyebrow">Barangay Balele</p>
-        <h1 class="auth-title" id="auth-intro-title">Staff workspace</h1>
-        <p class="auth-copy">Sign in with your individual staff account to manage community activities, registrations, and barangay records.</p>
+        <p class="eyebrow">TulongGIS · Barangay Balele</p>
+        <h1 class="auth-title" id="auth-intro-title">Welcome back</h1>
+        <p class="auth-copy">Sign in to access your Barangay Balele account, check your activity registrations, or manage community records.</p>
 
         <ul class="auth-points">
             <li>
+                <i class="bi bi-person-lines-fill" aria-hidden="true"></i>
+                <span>Track your community activity registrations and updates.</span>
+            </li>
+            <li>
+                <i class="bi bi-calendar2-week" aria-hidden="true"></i>
+                <span>Coordinate barangay activities, attendance, and schedules.</span>
+            </li>
+            <li>
                 <i class="bi bi-shield-lock" aria-hidden="true"></i>
-                <span>Accounts are assigned by a barangay administrator.</span>
-            </li>
-            <li>
-                <i class="bi bi-clock-history" aria-hidden="true"></i>
-                <span>Inactive sessions sign out automatically.</span>
-            </li>
-            <li>
-                <i class="bi bi-journal-check" aria-hidden="true"></i>
-                <span>Staff actions are recorded in the audit trail.</span>
+                <span>Protected by role-based access and automatic session timeout.</span>
             </li>
         </ul>
 
@@ -86,9 +113,9 @@ require __DIR__ . '/../includes/head.php';
 
     <section class="auth-panel" aria-labelledby="login-title">
         <div class="auth-panel-head">
-            <p class="eyebrow">Secure access</p>
+            <p class="eyebrow">Account access</p>
             <h2 class="auth-heading" id="login-title">Sign in</h2>
-            <p class="auth-panel-copy">Use the username and password issued for your staff account.</p>
+            <p class="auth-panel-copy">Enter your username and password to continue.</p>
         </div>
 
         <?php foreach ($flashes as $flash): ?>
@@ -124,8 +151,14 @@ require __DIR__ . '/../includes/head.php';
 
             <div class="auth-field">
                 <label class="auth-label" for="password">Password</label>
-                <input class="auth-input" type="password" id="password" name="password"
-                       autocomplete="current-password" required>
+                <div class="auth-password-wrap">
+                    <input class="auth-input" type="password" id="password" name="password"
+                           autocomplete="current-password" required>
+                    <button class="auth-password-toggle" type="button" id="togglePasswordBtn"
+                            aria-label="Show password" aria-controls="password" aria-pressed="false">
+                        <i class="bi bi-eye" aria-hidden="true"></i>
+                    </button>
+                </div>
             </div>
 
             <button class="auth-submit" type="submit">
@@ -134,8 +167,31 @@ require __DIR__ . '/../includes/head.php';
             </button>
         </form>
 
-        <p class="auth-footnote">Forgot your password? Ask a barangay administrator to reset your account.</p>
+        <p class="auth-footnote">
+            Don't have an account?
+            <a href="resident-signup.php" style="color: var(--accent); text-decoration: underline; text-underline-offset: 2px;">Create a Resident Account</a>
+        </p>
     </section>
 </main>
+
+<script>
+(function () {
+    var input = document.getElementById('password');
+    var toggle = document.getElementById('togglePasswordBtn');
+    if (!input || !toggle) {
+        return;
+    }
+    toggle.addEventListener('click', function () {
+        var reveal = input.type === 'password';
+        input.type = reveal ? 'text' : 'password';
+        toggle.setAttribute('aria-pressed', reveal ? 'true' : 'false');
+        toggle.setAttribute('aria-label', reveal ? 'Hide password' : 'Show password');
+        var icon = toggle.querySelector('i');
+        if (icon) {
+            icon.className = reveal ? 'bi bi-eye-slash' : 'bi bi-eye';
+        }
+    });
+})();
+</script>
 
 <?php require __DIR__ . '/../includes/footer.php'; ?>

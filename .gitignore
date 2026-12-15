@@ -3,3 +3,8 @@
 
 # Local runtime files
 *.log
+
+# Local database dumps & data backups (contain DB rows/hashes)
+*.dump
+*.bundle
+backups/**/*.sql

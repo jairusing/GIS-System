@@ -95,10 +95,13 @@ function activity_view(array $activity): array
         'end_time' => $first !== null ? activity_datetime($first['ends_at'])->format('H:i') : '',
         'deadline' => $deadline?->format('Y-m-d') ?? '',
         'participation' => (string) ($activity['participation_type'] ?? ''),
-        'attendees_registered' => 0,
+        'attendees_registered' => (int) ($activity['attendees_registered'] ?? 0),
         'attendees_capacity' => (int) ($activity['attendee_capacity'] ?? 0),
-        'volunteers_registered' => 0,
+        'volunteers_registered' => (int) ($activity['volunteers_registered'] ?? 0),
         'volunteers_capacity' => (int) ($activity['volunteer_capacity'] ?? 0),
+        'attendees_pending' => (int) ($activity['attendees_pending'] ?? 0),
+        'volunteers_pending' => (int) ($activity['volunteers_pending'] ?? 0),
+        'is_registration_open' => (bool) ($activity['is_registration_open'] ?? false),
         'require_id' => (bool) ($activity['requires_identity_document'] ?? false),
         'poster' => null,
         'status' => (string) ($activity['status'] ?? 'draft'),
@@ -130,7 +133,19 @@ function activity_date_parts(string $date): array
 
 function activity_time_label(array $activity): string
 {
-    return trim(($activity['start_time'] ?? '') . ' – ' . ($activity['end_time'] ?? ''));
+    $format = static function (string $raw): string {
+        $raw = trim($raw);
+        if ($raw === '') {
+            return '';
+        }
+        $dt = DateTimeImmutable::createFromFormat('H:i', $raw) ?: activity_datetime($raw);
+        return $dt !== null ? $dt->format('g:i A') : $raw;
+    };
+
+    $start = $format((string) ($activity['start_time'] ?? ''));
+    $end = $format((string) ($activity['end_time'] ?? ''));
+
+    return trim($start . ($start !== '' && $end !== '' ? ' – ' : '') . $end);
 }
 
 function activity_status_label(string $status): string
@@ -204,13 +219,26 @@ function activity_registration_note(array $activity): string
         return 'Not published';
     }
 
-    $attendeesFull = activity_includes_attendees((string) $activity['participation'])
+    $type = (string) $activity['participation'];
+    $needsAttendees = activity_includes_attendees($type);
+    $needsVolunteers = activity_includes_volunteers($type);
+    $attendeesFull = $needsAttendees
+        && (int) $activity['attendees_capacity'] > 0
         && (int) $activity['attendees_registered'] >= (int) $activity['attendees_capacity'];
-    $volunteersFull = activity_includes_volunteers((string) $activity['participation'])
+    $volunteersFull = $needsVolunteers
+        && (int) $activity['volunteers_capacity'] > 0
         && (int) $activity['volunteers_registered'] >= (int) $activity['volunteers_capacity'];
 
-    if ($attendeesFull || $volunteersFull) {
+    if ((!$needsAttendees || $attendeesFull) && (!$needsVolunteers || $volunteersFull)) {
         return 'Capacity reached';
+    }
+
+    if ($attendeesFull) {
+        return 'Attendees full · Closes ' . activity_date_label((string) $activity['deadline']);
+    }
+
+    if ($volunteersFull) {
+        return 'Volunteers full · Closes ' . activity_date_label((string) $activity['deadline']);
     }
 
     return 'Closes ' . activity_date_label((string) $activity['deadline']);

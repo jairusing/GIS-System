@@ -78,6 +78,34 @@ final class ActivityService
         );
     }
 
+    public function listActivitiesPage(
+        bool $publishedOnly = false,
+        ?string $search = null,
+        ?string $status = null,
+        ?string $categoryName = null,
+        int $limit = 25,
+        int $offset = 0
+    ): array {
+        return array_map(
+            fn (array $activity): array => $this->normalizeActivity($activity),
+            $this->repository->listActivitiesPage($publishedOnly, $search, $status, $categoryName, $limit, $offset)
+        );
+    }
+
+    public function countActivities(
+        bool $publishedOnly = false,
+        ?string $search = null,
+        ?string $status = null,
+        ?string $categoryName = null
+    ): int {
+        return $this->repository->countActivities($publishedOnly, $search, $status, $categoryName);
+    }
+
+    public function activitySummaryCounts(): array
+    {
+        return $this->repository->activitySummaryCounts();
+    }
+
     public function allowedTransitions(string $fromStatus): array
     {
         return self::TRANSITIONS[$fromStatus] ?? [];
@@ -91,25 +119,12 @@ final class ActivityService
             $data = $this->validateActivityInput($input, null);
             $this->validateActiveLookups($data, null);
 
-            $created = $this->repository->insertActivity($data, (int) $actor['user_id']);
-            $activityId = (int) $created['activity_id'];
-
-            foreach ($data['sessions'] as $session) {
-                $this->repository->insertSession($activityId, $session['starts_at'], $session['ends_at']);
-            }
-
-            $this->repository->insertInitialHistory($activityId, $data['status'], (int) $actor['user_id']);
-            $this->repository->insertAudit(
-                'activity.created',
+            $created = $this->repository->createActivity(
+                $data,
                 (int) $actor['user_id'],
-                (string) $actor['username'],
-                $activityId,
-                [
-                    'reference' => $created['reference'],
-                    'status' => $data['status'],
-                    'session_count' => count($data['sessions']),
-                ]
+                (string) $actor['username']
             );
+            $activityId = (int) $created['activity_id'];
 
             return $this->fetchActivity($activityId);
         });
@@ -120,7 +135,7 @@ final class ActivityService
         $this->assertActor($actor);
 
         return $this->transactional(function () use ($activityId, $input, $actor): array {
-            $current = $this->repository->findActivityById($activityId, true);
+            $current = $this->repository->findActivityById($activityId);
             if ($current === null) {
                 throw new ActivityNotFoundException('The activity could not be found.');
             }
@@ -139,20 +154,12 @@ final class ActivityService
             $sessionsChanged = !$this->sessionsMatch($existingSessions, $data['sessions']);
             $changedFields = $this->changedFields($current, $data);
 
-            $this->repository->updateActivity($activityId, $data, (int) $actor['user_id']);
-            $this->repository->deleteSessions($activityId);
-
-            foreach ($data['sessions'] as $session) {
-                $this->repository->insertSession($activityId, $session['starts_at'], $session['ends_at']);
-            }
-
-            $this->repository->insertAudit(
-                'activity.updated',
+            $this->repository->updateActivity(
+                $activityId,
+                $data,
                 (int) $actor['user_id'],
                 (string) $actor['username'],
-                $activityId,
                 [
-                    'reference' => (string) $current['reference'],
                     'changed_fields' => $changedFields,
                     'sessions_changed' => $sessionsChanged,
                 ]
@@ -172,7 +179,7 @@ final class ActivityService
         $toStatus = strtolower(trim($toStatus));
 
         return $this->transactional(function () use ($activityId, $toStatus, $note, $actor): array {
-            $current = $this->repository->findActivityById($activityId, true);
+            $current = $this->repository->findActivityById($activityId);
             if ($current === null) {
                 throw new ActivityNotFoundException('The activity could not be found.');
             }
@@ -209,24 +216,12 @@ final class ActivityService
                 );
             }
 
-            $this->repository->updateStatus($activityId, $toStatus, (int) $actor['user_id']);
-            $this->repository->insertStatusHistory(
+            $this->repository->changeStatus(
                 $activityId,
-                $fromStatus,
                 $toStatus,
                 $note,
-                (int) $actor['user_id']
-            );
-            $this->repository->insertAudit(
-                'activity.status_changed',
                 (int) $actor['user_id'],
-                (string) $actor['username'],
-                $activityId,
-                [
-                    'reference' => (string) $current['reference'],
-                    'from_status' => $fromStatus,
-                    'to_status' => $toStatus,
-                ]
+                (string) $actor['username']
             );
 
             return $this->fetchActivity($activityId);
@@ -615,14 +610,24 @@ final class ActivityService
         $activity['poster_required'] = $this->booleanValue($activity['poster_required']);
         $activity['category_is_active'] = $this->booleanValue($activity['category_is_active']);
         $activity['office_is_active'] = $this->booleanValue($activity['office_is_active']);
+        $activity['attendees_registered'] = (int) ($activity['attendees_registered'] ?? 0);
+        $activity['volunteers_registered'] = (int) ($activity['volunteers_registered'] ?? 0);
+        $activity['attendees_pending'] = (int) ($activity['attendees_pending'] ?? 0);
+        $activity['volunteers_pending'] = (int) ($activity['volunteers_pending'] ?? 0);
+        $activity['attendees_remaining'] = isset($activity['attendees_remaining']) ? (int) $activity['attendees_remaining'] : null;
+        $activity['volunteers_remaining'] = isset($activity['volunteers_remaining']) ? (int) $activity['volunteers_remaining'] : null;
+        $activity['is_registration_open'] = $this->booleanValue($activity['is_registration_open'] ?? false);
         $activity['latest_status_note'] = isset($activity['latest_status_note'])
             ? (string) $activity['latest_status_note']
             : '';
+        $sessions = isset($activity['sessions']) && is_array($activity['sessions'])
+            ? $activity['sessions']
+            : $this->repository->sessionsForActivity((int) $activity['activity_id']);
         $activity['sessions'] = array_map(static fn (array $session): array => [
             'session_id' => (int) $session['session_id'],
             'starts_at' => (string) $session['starts_at'],
             'ends_at' => (string) $session['ends_at'],
-        ], $this->repository->sessionsForActivity((int) $activity['activity_id']));
+        ], $sessions);
 
         return $activity;
     }
